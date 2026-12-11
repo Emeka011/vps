@@ -1,0 +1,6 @@
+{
+  "name": "SteadyEdge — Deriv Regime Bot",
+  "description": "Volatility regime trader with uncapped last-loss recovery and continuous execution until Take Profit.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
