@@ -169,30 +169,28 @@ export default function App() {
     setSchedTz(c.schedule.timeZone || browserTz);
   }, [browserTz]);
 
-  const checkAuthState = useCallback(async (tokenOverride?: string | null) => {
-    const activeTok = tokenOverride === undefined ? authToken : tokenOverride;
-    try {
-      const res = await fetch('/api/auth/state', {
-        headers: activeTok ? { Authorization: `Bearer ${activeTok}` } : undefined,
-      });
-      const data = await res.json();
-      setAuthState({
-        loading: false,
-        configured: Boolean(data.configured),
-        needsSetup: Boolean(data.needsSetup),
-        authenticated: Boolean(data.authenticated),
-      });
-      if (!data.authenticated && activeTok) {
-        setAuthToken(null);
-      }
-    } catch {
-      setAuthState((prev) => ({ ...prev, loading: false }));
-    }
-  }, [authToken]);
-
   useEffect(() => {
-    void checkAuthState(null);
-  }, [checkAuthState]);
+    let cancelled = false;
+    fetch('/api/auth/state')
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        setAuthState({
+          loading: false,
+          configured: Boolean(data.configured),
+          needsSetup: Boolean(data.needsSetup),
+          authenticated: Boolean(data.authenticated),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthState((prev) => ({ ...prev, loading: false }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const apiFetch = useCallback(
     async (url: string, init?: RequestInit): Promise<PublicBotState | null> => {

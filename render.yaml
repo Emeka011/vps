@@ -3,14 +3,14 @@ services:
     name: steadyedge-deriv-bot
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --legacy-peer-deps && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: 22.14.0
+        value: 22.20.0
       - key: BOT_ADMIN_PASSWORD
         sync: false
       - key: DERIV_API_TOKEN
