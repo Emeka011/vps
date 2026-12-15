@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SteadyEdge — Vol 25 Dual Range/Ends Bot (Standalone)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b1120; --surface: #111827; --subtle: #1e293b; --border: #1e293b;
+      --text: #f8fafc; --muted: #94a3b8; --accent: #2563eb; --accent-hover: #3b82f6;
+      --green: #16a34a; --amber: #d97706; --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: "DM Sans", system-ui, sans-serif; line-height: 1.5;
+    }
+    h1, h2, h3 { font-family: "Plus Jakarta Sans", system-ui, sans-serif; margin: 0; }
+    .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+    header {
+      height: 56px; padding: 0 24px; border-bottom: 1px solid var(--border);
+      background: var(--surface); display: flex; align-items: center; justify-content: space-between;
+    }
+    .wrap { max-width: 1380px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: 330px 1fr; gap: 24px; }
+    @media (max-width: 980px) { .wrap { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px;
+    }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+    .field input {
+      width: 100%; background: var(--bg); color: var(--text); border: 1px solid #334155;
+      border-radius: 8px; padding: 9px 11px; font-size: 14px; font-family: inherit;
+    }
+    .field input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg); padding: 4px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 14px; }
+    .seg button {
+      border: 0; background: transparent; color: var(--muted); padding: 7px 10px; border-radius: 6px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .seg button.active { background: var(--subtle); color: var(--text); }
+    .btn {
+      width: 100%; border: 0; border-radius: 8px; padding: 11px 16px; font-size: 14px; font-weight: 600;
+      cursor: pointer; background: var(--accent); color: #fff;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn.stop { background: var(--red); }
+    .btn-ghost {
+      width: 100%; margin-top: 8px; border: 1px solid var(--border); background: transparent;
+      color: var(--muted); border-radius: 8px; padding: 8px 12px; font-size: 13px; cursor: pointer;
+    }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .kpi .k-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .kpi .k-val { font-size: 20px; font-weight: 600; }
+    .green { color: #22c55e; } .red { color: #ef4444; } .amber { color: #f59e0b; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    td { padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    .num { text-align: right; }
+    .status-line { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+    .log-box { max-height: 220px; overflow-y: auto; font-size: 12px; color: var(--muted); }
+    .log-row { padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+  </style>
+</head>
+<body>
+  <header>
+    <strong style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;">SteadyEdge · Vol 25 Dual</strong>
+    <span class="mono" style="font-size:12px;color:var(--muted);" id="connText">Ready</span>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <h2 style="font-size:16px;margin-bottom:14px;">Controls</h2>
+      <div class="seg">
+        <button id="modePaper" type="button">Paper Dry-Run</button>
+        <button id="modeLive" class="active" type="button">Live Trade</button>
+      </div>
+
+      <div id="liveFields">
+        <div class="seg">
+          <button id="envDemo" class="active" type="button">Demo Account</button>
+          <button id="envReal" type="button">Real Account</button>
+        </div>
+        <div class="seg">
+          <button id="authPat" class="active" type="button">PAT (OTP)</button>
+          <button id="authToken" type="button">API Token</button>
+        </div>
+        <div id="patAcctFields">
+          <div class="field">
+            <label for="demoAccountId">Demo Account ID</label>
+            <input id="demoAccountId" type="text" value="" placeholder="DOT93151656" />
+          </div>
+          <div class="field">
+            <label for="realAccountId">Real Account ID</label>
+            <input id="realAccountId" type="text" value="" placeholder="ROT91851064" />
+          </div>
+        </div>
+        <div class="field" id="appIdWrap">
+          <label for="appId">Deriv App ID</label>
+          <input id="appId" type="text" value="34ZPunMz335VLx0Liy0Jy" placeholder="1089" />
+        </div>
+        <div class="field">
+          <label for="token" id="tokenLabel">Personal Access Token (PAT)</label>
+          <input id="token" type="password" placeholder="One PAT works for both Demo & Real" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="stake">Stake / Leg (USD)</label>
+          <input id="stake" type="number" step="0.05" min="0.35" value="1" />
+        </div>
+        <div class="field">
+          <label for="durationMin">Duration (Minutes)</label>
+          <input id="durationMin" type="number" step="1" min="1" max="60" value="2" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="highBarrier">High Barrier (+)</label>
+          <input id="highBarrier" type="text" value="+1.251" />
+        </div>
+        <div class="field">
+          <label for="lowBarrier">Low Barrier (-)</label>
+          <input id="lowBarrier" type="text" value="-1.250" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label for="tp">Take Profit (USD)</label>
+          <input id="tp" type="number" step="0.01" min="0.01" value="10" />
+        </div>
+        <div class="field">
+          <label for="sl">Stop Loss (USD)</label>
+          <input id="sl" type="number" step="0.5" min="0.35" value="15" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="tpCooldown">Wait After TP (min, 0 = stop)</label>
+        <input id="tpCooldown" type="number" step="1" min="0" max="1440" value="38" />
+      </div>
+
+      <button id="startBtn" class="btn" type="button">Start Engine</button>
+      <button id="resetBtn" class="btn-ghost" type="button">Reset Session</button>
+      <div class="status-line" id="reasonText">Vol 25 (R_25) · Simultaneous RANGE + EXPIRYMISS (2m) · Stake increases to recover loss only</div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:16px;">
+      <div class="kpis">
+        <div class="kpi"><div class="k-label">Session P/L</div><div class="k-val mono" id="kPnl">$0.00</div></div>
+        <div class="kpi"><div class="k-label">Balance</div><div class="k-val mono" id="kBal">$1000.00</div></div>
+        <div class="kpi"><div class="k-label">TP / SL</div><div class="k-val mono" id="kTargets">+$10 / -$15</div></div>
+        <div class="kpi"><div class="k-label">Recovery / Pair</div><div class="k-val mono" id="kStep">Base ($2.00)</div></div>
+      </div>
+
+      <div class="panel">
+        <h3 style="font-size:15px;margin-bottom:10px;">Volatility 25 Index (R_25) Live Monitor</h3>
+        <table>
+          <thead>
+            <tr><th>Leg / Market</th><th class="num">Spot / Entry</th><th class="num">Low Barrier</th><th class="num">High Barrier</th><th>Live Status</th></tr>
+          </thead>
+          <tbody id="marketBody">
+            <tr><td colspan="5" style="color:var(--muted);">Start engine to stream Volatility 25 Index (R_25).</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h3 style="font-size:15px;margin-bottom:10px;">Execution Ledger</h3>
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Market</th><th>Contract</th><th class="num">Stake</th><th class="num">P/L</th><th>Round</th></tr>
+          </thead>
+          <tbody id="ledgerBody">
+            <tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h3 style="font-size:15px;margin-bottom:8px;">Activity Log</h3>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const SYMBOL = 'R_25';
+      const LABEL = 'Vol 25';
+      const SIM_SEED = 1940.512;
+
+      let mode = 'live';
+      let accountEnv = 'demo';
+      let authMethod = 'pat';
+      let running = false;
+      let tpCooldownTimer = null;
+      let tpCooldownTick = null;
+      let ws = null;
+      let isPat = false;
+      let worker = null;
+      let simTimer = null;
+      let reconnectTimer = null;
+      let connecting = false;
+      let reqCounter = 100;
+      const pending = new Map();
+      const tickListeners = [];
+
+      const market = {
+        symbol: SYMBOL,
+        label: LABEL,
+        pip: 3,
+        price: 0,
+        sim: SIM_SEED
+      };
+
+      let activePair = null;
+
+      let state = {
+        balance: 1000,
+        currency: 'USD',
+        pnl: 0,
+        lossPool: 0,
+        step: 0,
+        rounds: 0,
+        cooldownUntil: 0,
+        busy: false,
+        lastMsg: 0,
+        lastPing: 0
+      };
+
+      const el = (id) => document.getElementById(id);
+      const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+      const cleanAscii = (s) => String(s || '').replace(/[^\x21-\x7E]/g, '').trim();
+
+      function parseBarriers() {
+        const rawHi = parseFloat(String(el('highBarrier').value || '1.251').replace(/[^\d.-]/g, ''));
+        const rawLo = parseFloat(String(el('lowBarrier').value || '-1.250').replace(/[^\d.-]/g, ''));
+        const hiMag = Number.isFinite(rawHi) && Math.abs(rawHi) > 0 ? Math.abs(rawHi) : 1.251;
+        const loMag = Number.isFinite(rawLo) && Math.abs(rawLo) > 0 ? Math.abs(rawLo) : 1.250;
+        return {
+          highOffset: hiMag,
+          lowOffset: -loMag,
+          highStr: '+' + hiMag.toFixed(3),
+          lowStr: '-' + loMag.toFixed(3)
+        };
+      }
+
+      function getDurationMinutes() {
+        const d = parseInt(el('durationMin').value, 10);
+        return Number.isFinite(d) && d >= 1 ? Math.min(60, d) : 2;
+      }
+
+      function log(msg) {
+        const box = el('logBox');
+        const row = document.createElement('div');
+        row.className = 'log-row mono';
+        row.textContent = new Date().toLocaleTimeString() + ' · ' + msg;
+        box.prepend(row);
+        while (box.children.length > 80) box.removeChild(box.lastChild);
+      }
+
+      function clearTpCooldown() {
+        if (tpCooldownTimer) { clearTimeout(tpCooldownTimer); tpCooldownTimer = null; }
+        if (tpCooldownTick) { clearInterval(tpCooldownTick); tpCooldownTick = null; }
+      }
+
+      function syncUiControls() {
+        el('modePaper').classList.toggle('active', mode === 'paper');
+        el('modeLive').classList.toggle('active', mode === 'live');
+        el('liveFields').style.display = mode === 'live' ? 'block' : 'none';
+        el('envDemo').classList.toggle('active', accountEnv === 'demo');
+        el('envReal').classList.toggle('active', accountEnv === 'real');
+        el('authPat').classList.toggle('active', authMethod === 'pat');
+        el('authToken').classList.toggle('active', authMethod === 'token');
+        el('patAcctFields').style.display = authMethod === 'pat' ? 'block' : 'none';
+        el('tokenLabel').textContent = authMethod === 'pat'
+          ? 'Personal Access Token (PAT)'
+          : (accountEnv === 'real' ? 'Real Deriv API Token' : 'Demo Deriv API Token');
+      }
+
+      el('modePaper').onclick = () => { if (!running) { mode = 'paper'; syncUiControls(); } };
+      el('modeLive').onclick = () => { if (!running) { mode = 'live'; syncUiControls(); } };
+      el('envDemo').onclick = () => { if (!running) { accountEnv = 'demo'; syncUiControls(); } };
+      el('envReal').onclick = () => { if (!running) { accountEnv = 'real'; syncUiControls(); } };
+      el('authPat').onclick = () => {
+        if (!running) {
+          authMethod = 'pat';
+          if (!el('appId').value.trim() || el('appId').value.trim() === '1089') el('appId').value = '34ZPunMz335VLx0Liy0Jy';
+          syncUiControls();
+        }
+      };
+      el('authToken').onclick = () => {
+        if (!running) {
+          authMethod = 'token';
+          if (!el('appId').value.trim() || el('appId').value.trim() === '34ZPunMz335VLx0Liy0Jy') el('appId').value = '1089';
+          syncUiControls();
+        }
+      };
+      syncUiControls();
+
+      function pushTick(sym, quote) {
+        if (sym !== SYMBOL || !Number.isFinite(quote)) return;
+        market.price = quote;
+        if (activePair && activePair.status === 'OPEN') {
+          if (quote >= activePair.highLevel || quote <= activePair.lowLevel) {
+            activePair.touchedOutside = true;
+          }
+        }
+        tickListeners.slice().forEach((fn) => fn(quote));
+      }
+
+      function renderMonitor() {
+        const spot = market.price;
+        const bar = parseBarriers();
+        const dur = getDurationMinutes();
+        if (!spot) {
+          el('marketBody').innerHTML = '<tr><td colspan="5" style="color:var(--muted);">' +
+            (running ? 'Waiting for Volatility 25 Index (R_25) ticks...' : 'Start engine to stream Volatility 25 Index (R_25).') +
+            '</td></tr>';
+          return;
+        }
+
+        const estHigh = activePair ? activePair.highLevel : spot + bar.highOffset;
+        const estLow = activePair ? activePair.lowLevel : spot + bar.lowOffset;
+        const remSec = activePair ? Math.max(0, Math.ceil((activePair.endTime - Date.now()) / 1000)) : 0;
+        const remTxt = activePair ? (Math.floor(remSec / 60) + 'm ' + String(remSec % 60).padStart(2, '0') + 's left') : ('Ready · ' + dur + 'm');
+
+        const rangeStatus = activePair
+          ? (activePair.rangeText || (activePair.touchedOutside ? 'Touched outside' : 'Inside (' + remTxt + ')'))
+          : 'Stays Between (' + bar.lowStr + ' / ' + bar.highStr + ')';
+        const missStatus = activePair
+          ? (activePair.missText || ((spot > estHigh || spot < estLow) ? 'Currently outside (' + remTxt + ')' : 'Currently inside (' + remTxt + ')'))
+          : 'Ends Outside (' + bar.lowStr + ' / ' + bar.highStr + ')';
+
+        el('marketBody').innerHTML =
+          '<tr>' +
+            '<td><strong>Vol 25 (R_25)</strong> · Spot</td>' +
+            '<td class="num mono">' + spot.toFixed(market.pip) + '</td>' +
+            '<td class="num mono">' + estLow.toFixed(market.pip) + '</td>' +
+            '<td class="num mono">' + estHigh.toFixed(market.pip) + '</td>' +
+            '<td class="mono">' + remTxt + '</td>' +
+          '</tr>' +
+          '<tr>' +
+            '<td>Leg 1 · Stays Between (RANGE)</td>' +
+            '<td class="num mono">' + (activePair ? activePair.entrySpot.toFixed(market.pip) : '—') + '</td>' +
+            '<td class="num mono">' + bar.lowStr + '</td>' +
+            '<td class="num mono">' + bar.highStr + '</td>' +
+            '<td class="mono">' + rangeStatus + '</td>' +
+          '</tr>' +
+          '<tr>' +
+            '<td>Leg 2 · Ends Outside (EXPIRYMISS)</td>' +
+            '<td class="num mono">' + (activePair ? activePair.entrySpot.toFixed(market.pip) : '—') + '</td>' +
+            '<td class="num mono">' + bar.lowStr + '</td>' +
+            '<td class="num mono">' + bar.highStr + '</td>' +
+            '<td class="mono">' + missStatus + '</td>' +
+          '</tr>';
+      }
+
+      function renderKpis() {
+        const pnlEl = el('kPnl');
+        pnlEl.textContent = (state.pnl >= 0 ? '+$' : '-$') + Math.abs(state.pnl).toFixed(2);
+        pnlEl.className = 'k-val mono ' + (state.pnl > 0 ? 'green' : state.pnl < 0 ? 'red' : '');
+        el('kBal').textContent = '$' + state.balance.toFixed(2);
+
+        const tpRaw = parseFloat(el('tp').value);
+        const tp = Number.isFinite(tpRaw) && tpRaw > 0 ? Math.max(0.01, tpRaw) : 10;
+        const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
+        const tpFmt = tp % 1 === 0 ? tp.toFixed(0) : tp.toFixed(2);
+        const slFmt = sl % 1 === 0 ? sl.toFixed(0) : sl.toFixed(2);
+        el('kTargets').textContent = '+$' + tpFmt + ' / -$' + slFmt;
+
+        const stake = Math.max(0.35, parseFloat(el('stake').value) || 1);
+        if (activePair) {
+          const remSec = Math.max(0, Math.ceil((activePair.endTime - Date.now()) / 1000));
+          const prefix = state.lossPool > 0 ? 'REC S' + state.step + ' · ' : 'OPEN · ';
+          el('kStep').textContent = prefix + Math.floor(remSec / 60) + 'm ' + String(remSec % 60).padStart(2, '0') + 's';
+        } else if (state.lossPool > 0) {
+          el('kStep').textContent = 'Rec $' + state.lossPool.toFixed(2) + ' (S' + state.step + ')';
+        } else {
+          el('kStep').textContent = 'Base ($' + (stake * 2).toFixed(2) + ')';
+        }
+      }
+      el('tp').addEventListener('input', renderKpis);
+      el('sl').addEventListener('input', renderKpis);
+      el('stake').addEventListener('input', renderKpis);
+      el('durationMin').addEventListener('input', renderMonitor);
+      el('highBarrier').addEventListener('input', renderMonitor);
+      el('lowBarrier').addEventListener('input', renderMonitor);
+
+      function addLedger(row) {
+        const body = el('ledgerBody');
+        if (body.children.length === 1 && body.children[0].children.length === 1) body.innerHTML = '';
+        const tr = document.createElement('tr');
+        tr.innerHTML =
+          '<td class="mono">' + new Date().toLocaleTimeString() + '</td>' +
+          '<td>' + row.label + '</td>' +
+          '<td>' + row.target + '</td>' +
+          '<td class="num mono">$' + row.stake.toFixed(2) + '</td>' +
+          '<td class="num mono ' + (row.profit >= 0 ? 'green' : 'red') + '">' + (row.profit >= 0 ? '+$' : '-$') + Math.abs(row.profit).toFixed(2) + '</td>' +
+          '<td class="mono">' + row.round + '</td>';
+        body.prepend(tr);
+      }
+
+      function sendRpc(payload) {
+        return new Promise((resolve, reject) => {
+          if (!ws || ws.readyState !== 1) return reject(new Error('Socket closed'));
+          const id = ++reqCounter;
+          const timer = setTimeout(() => { pending.delete(id); reject(new Error('Timeout')); }, 12000);
+          pending.set(id, { resolve, reject, timer });
+          ws.send(JSON.stringify(Object.assign({}, payload, { req_id: id })));
+        });
+      }
+
+      function openWs(url) {
+        return new Promise((resolve, reject) => {
+          const s = new WebSocket(url);
+          const t = setTimeout(() => { try { s.close(); } catch {} reject(new Error('WS timeout')); }, 7000);
+          s.onopen = () => { clearTimeout(t); ws = s; state.lastMsg = Date.now(); state.lastPing = Date.now(); resolve(); };
+          s.onerror = () => { clearTimeout(t); reject(new Error('WS error')); };
+          s.onmessage = (e) => {
+            state.lastMsg = Date.now();
+            let d; try { d = JSON.parse(e.data); } catch { return; }
+            if (d.req_id && pending.has(d.req_id)) {
+              const p = pending.get(d.req_id); pending.delete(d.req_id); clearTimeout(p.timer);
+              if (d.error) p.reject(new Error(d.error.message || 'API error')); else p.resolve(d);
+            }
+            if (d.tick) {
+              const sym = d.tick.symbol || d.tick.underlying_symbol;
+              if (sym === SYMBOL && Number.isInteger(d.tick.pip_size) && d.tick.pip_size >= 0) {
+                market.pip = d.tick.pip_size;
+              }
+              pushTick(sym, Number(d.tick.quote));
+            }
+            if (d.balance && typeof d.balance.balance === 'number') { state.balance = d.balance.balance; renderKpis(); }
+          };
+          s.onclose = () => {
+            if (ws === s) ws = null;
+            if (running) scheduleReconnect('Socket closed — reconnecting...');
+          };
+        });
+      }
+
+      function waitUntil(endTime) {
+        return new Promise((resolve, reject) => {
+          const ms = Math.max(200, endTime - Date.now());
+          const t = setTimeout(() => {
+            if (!running) return reject(new Error('Stopped'));
+            resolve(market.price);
+          }, ms);
+          const checkStop = setInterval(() => {
+            if (!running) {
+              clearTimeout(t);
+              clearInterval(checkStop);
+              reject(new Error('Stopped'));
+            } else if (Date.now() >= endTime) {
+              clearInterval(checkStop);
+            }
+          }, 250);
+        });
+      }
+
+      function waitSettlement(cid, labelKey, timeoutMs) {
+        return new Promise((resolve, reject) => {
+          const t = setTimeout(() => {
+            if (ws) ws.removeEventListener('message', handler);
+            reject(new Error(labelKey + ' settlement timeout'));
+          }, timeoutMs);
+          const handler = (ev) => {
+            if (!running) {
+              clearTimeout(t);
+              if (ws) ws.removeEventListener('message', handler);
+              return reject(new Error('Stopped'));
+            }
+            let d; try { d = JSON.parse(ev.data); } catch { return; }
+            const poc = d.proposal_open_contract;
+            if (!poc || Number(poc.contract_id) !== Number(cid)) return;
+            if (activePair) {
+              const pVal = Number(poc.profit);
+              if (Number.isFinite(pVal)) {
+                const txt = (pVal >= 0 ? '+$' : '-$') + Math.abs(pVal).toFixed(2);
+                if (labelKey === 'RANGE') activePair.rangeText = 'Live P/L ' + txt;
+                else activePair.missText = 'Live P/L ' + txt;
+              }
+            }
+            if (poc.is_sold === 1 || poc.is_sold === true || (poc.status && poc.status !== 'open')) {
+              clearTimeout(t);
+              if (ws) ws.removeEventListener('message', handler);
+              resolve(poc);
+            }
+          };
+          if (!ws || ws.readyState !== 1) {
+            clearTimeout(t);
+            return reject(new Error('Socket closed'));
+          }
+          ws.addEventListener('message', handler);
+          ws.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, subscribe: 1 }));
+        });
+      }
+
+      function calcDualStakes(baseStake, lossPool, multRange, multMiss, remainingRisk) {
+        if (remainingRisk < 0.70) {
+          return { ok: false, reason: 'Remaining risk below $0.70 minimum pair stake' };
+        }
+        const maxPair = r2(remainingRisk);
+
+        if (lossPool <= 0 && multRange > 2.02 && multMiss > 2.02) {
+          const s = Math.floor(Math.min(baseStake, maxPair / 2) * 100) / 100;
+          if (s < 0.35) return { ok: false, reason: 'Remaining risk below minimum leg stake ($0.35)' };
+          return { ok: true, stakeRange: r2(s), stakeMiss: r2(s) };
+        }
+
+        const invSum = (1 / multRange) + (1 / multMiss);
+        if (!(invSum > 0 && invSum < 0.99)) {
+          return {
+            ok: false,
+            reason: 'Payouts too low to cover opposite leg (RANGE ' + multRange.toFixed(2) + 'x, MISS ' + multMiss.toFixed(2) + 'x)'
+          };
+        }
+
+        const pairNetYield = (1 / invSum) - 1;
+        const wRange = (1 / multRange) / invSum;
+        const wMiss = (1 / multMiss) / invSum;
+
+        const minTotalForBase = Math.max(
+          Math.ceil((baseStake / wRange) * 100) / 100,
+          Math.ceil((baseStake / wMiss) * 100) / 100
+        );
+
+        let targetTotal = minTotalForBase;
+        if (lossPool > 0) {
+          const neededForLoss = Math.ceil((lossPool / pairNetYield) * 100) / 100;
+          targetTotal = Math.max(minTotalForBase, neededForLoss);
+        }
+
+        if (targetTotal > maxPair) targetTotal = maxPair;
+
+        let sRange = Math.max(0.35, Math.floor((targetTotal * wRange) * 100) / 100);
+        let sMiss = Math.max(0.35, Math.floor((targetTotal * wMiss) * 100) / 100);
+
+        if (lossPool > 0) {
+          const targetNet = Math.min(lossPool, r2(maxPair * pairNetYield));
+          for (let guard = 0; guard < 8; guard++) {
+            const total = r2(sRange + sMiss);
+            const netR = r2(sRange * multRange - total);
+            const netM = r2(sMiss * multMiss - total);
+            if (netR >= targetNet && netM >= targetNet) break;
+            if (r2(total + 0.01) > maxPair) break;
+            if (netR <= netM) sRange = r2(sRange + 0.01);
+            else sMiss = r2(sMiss + 0.01);
+          }
+        }
+
+        if (r2(sRange + sMiss) > maxPair) {
+          const scale = maxPair / (sRange + sMiss);
+          sRange = Math.floor(sRange * scale * 100) / 100;
+          sMiss = Math.floor(sMiss * scale * 100) / 100;
+        }
+
+        if (sRange < 0.35 || sMiss < 0.35 || r2(sRange + sMiss) > maxPair) {
+          return { ok: false, reason: 'Remaining risk too small for dual recovery legs' };
+        }
+
+        return { ok: true, stakeRange: r2(sRange), stakeMiss: r2(sMiss), pairNetYield: pairNetYield };
+      }
+
+      async function runDualCycle() {
+        const baseStake = Math.max(0.35, parseFloat(el('stake').value) || 1);
+        const tpRaw = parseFloat(el('tp').value);
+        const tp = Number.isFinite(tpRaw) && tpRaw > 0 ? Math.max(0.01, tpRaw) : 10;
+        const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
+        const remainingRisk = r2(sl + state.pnl);
+        if (remainingRisk < 0.70 || state.pnl <= -sl) {
+          log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Engine stopped.');
+          stopSession(0);
+          return;
+        }
+
+        const durMin = getDurationMinutes();
+        const bar = parseBarriers();
+        const roundNum = state.rounds + 1;
+        const stepUsed = state.step;
+
+        state.busy = true;
+        try {
+          let profitRange = 0;
+          let profitMiss = 0;
+          let usedStakeRange = 0;
+          let usedStakeMiss = 0;
+
+          if (mode === 'paper') {
+            const sizing = calcDualStakes(baseStake, state.lossPool, 3.0, 2.4, remainingRisk);
+            if (!sizing.ok) {
+              log(sizing.reason + '. Engine stopped.');
+              stopSession(0);
+              return;
+            }
+            usedStakeRange = sizing.stakeRange;
+            usedStakeMiss = sizing.stakeMiss;
+
+            const entrySpot = market.price;
+            const highLevel = Number((entrySpot + bar.highOffset).toFixed(market.pip));
+            const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(market.pip));
+            const endTime = Date.now() + durMin * 60 * 1000;
+            activePair = {
+              status: 'OPEN',
+              entrySpot: entrySpot,
+              highLevel: highLevel,
+              lowLevel: lowLevel,
+              endTime: endTime,
+              touchedOutside: false,
+              rangeText: '',
+              missText: ''
+            };
+            renderKpis();
+            renderMonitor();
+            log(
+              'Round #' + roundNum + (state.lossPool > 0 ? ' [REC S' + stepUsed + ']' : '') +
+              ' [PAPER] Opened RANGE ($' + usedStakeRange.toFixed(2) + ') + EXPIRYMISS ($' + usedStakeMiss.toFixed(2) +
+              ') on R_25 @ ' + entrySpot.toFixed(market.pip) + ' (' + bar.lowStr + ' / ' + bar.highStr + ', ' + durMin + 'm)'
+            );
+
+            const exitSpot = await waitUntil(endTime);
+            const rangeWon = !activePair.touchedOutside && exitSpot < highLevel && exitSpot > lowLevel;
+            const missWon = exitSpot > highLevel || exitSpot < lowLevel;
+            profitRange = rangeWon ? r2(usedStakeRange * 2.0) : -usedStakeRange;
+            profitMiss = missWon ? r2(usedStakeMiss * 1.4) : -usedStakeMiss;
+          } else {
+            const symKey = isPat ? 'underlying_symbol' : 'symbol';
+            const altKey = isPat ? 'symbol' : 'underlying_symbol';
+            const makePayload = (key, contractType, amt) => {
+              const p = {
+                proposal: 1,
+                amount: amt,
+                basis: 'stake',
+                contract_type: contractType,
+                currency: state.currency,
+                duration: durMin,
+                duration_unit: 'm',
+                barrier: bar.highStr,
+                barrier2: bar.lowStr
+              };
+              p[key] = SYMBOL;
+              return p;
+            };
+            const fetchProposal = async (contractType, amt) => {
+              try {
+                return await sendRpc(makePayload(symKey, contractType, amt));
+              } catch (propErr) {
+                const pm = String((propErr && propErr.message) || '').toLowerCase();
+                if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+                  return await sendRpc(makePayload(altKey, contractType, amt));
+                }
+                throw propErr;
+              }
+            };
+
+            const probeStake = r2(Math.max(0.35, Math.min(baseStake, Math.floor((remainingRisk / 2) * 100) / 100)));
+            let [propRange, propMiss] = await Promise.all([
+              fetchProposal('RANGE', probeStake),
+              fetchProposal('EXPIRYMISS', probeStake)
+            ]);
+
+            if (!propRange || !propRange.proposal || !propRange.proposal.id) {
+              throw new Error('Stays Between (RANGE) proposal unavailable');
+            }
+            if (!propMiss || !propMiss.proposal || !propMiss.proposal.id) {
+              throw new Error('Ends Outside (EXPIRYMISS) proposal unavailable');
+            }
+
+            const probeAskRange = Number(propRange.proposal.ask_price || probeStake);
+            const probeAskMiss = Number(propMiss.proposal.ask_price || probeStake);
+            const multRange = probeAskRange > 0 ? Number(propRange.proposal.payout || 0) / probeAskRange : 0;
+            const multMiss = probeAskMiss > 0 ? Number(propMiss.proposal.payout || 0) / probeAskMiss : 0;
+
+            const sizing = calcDualStakes(baseStake, state.lossPool, multRange, multMiss, remainingRisk);
+            if (!sizing.ok) {
+              throw new Error(sizing.reason);
+            }
+
+            usedStakeRange = sizing.stakeRange;
+            usedStakeMiss = sizing.stakeMiss;
+
+            if (Math.abs(usedStakeRange - probeStake) >= 0.01 || Math.abs(usedStakeMiss - probeStake) >= 0.01) {
+              [propRange, propMiss] = await Promise.all([
+                fetchProposal('RANGE', usedStakeRange),
+                fetchProposal('EXPIRYMISS', usedStakeMiss)
+              ]);
+              if (!propRange || !propRange.proposal || !propRange.proposal.id) {
+                throw new Error('Recovery RANGE proposal unavailable');
+              }
+              if (!propMiss || !propMiss.proposal || !propMiss.proposal.id) {
+                throw new Error('Recovery EXPIRYMISS proposal unavailable');
+              }
+            }
+
+            const finalMultRange = (Number(propRange.proposal.payout || 0) / usedStakeRange).toFixed(2);
+            const finalMultMiss = (Number(propMiss.proposal.payout || 0) / usedStakeMiss).toFixed(2);
+            log(
+              'Proposals ready' + (state.lossPool > 0 ? ' [REC S' + stepUsed + ']' : '') +
+              ' · RANGE: $' + usedStakeRange.toFixed(2) + ' (' + finalMultRange + 'x)' +
+              ' | EXPIRYMISS: $' + usedStakeMiss.toFixed(2) + ' (' + finalMultMiss + 'x)'
+            );
+
+            const [buyRangeRes, buyMissRes] = await Promise.allSettled([
+              sendRpc({ buy: propRange.proposal.id, price: usedStakeRange }),
+              sendRpc({ buy: propMiss.proposal.id, price: usedStakeMiss })
+            ]);
+
+            const rangeOk = buyRangeRes.status === 'fulfilled' && buyRangeRes.value && buyRangeRes.value.buy;
+            const missOk = buyMissRes.status === 'fulfilled' && buyMissRes.value && buyMissRes.value.buy;
+            if (!rangeOk && !missOk) {
+              const errA = buyRangeRes.reason && buyRangeRes.reason.message;
+              const errB = buyMissRes.reason && buyMissRes.reason.message;
+              throw new Error(errA || errB || 'Both leg buys failed');
+            }
+
+            if (rangeOk) usedStakeRange = r2(Number(buyRangeRes.value.buy.buy_price || usedStakeRange));
+            if (missOk) usedStakeMiss = r2(Number(buyMissRes.value.buy.buy_price || usedStakeMiss));
+
+            const entrySpot = market.price;
+            const highLevel = Number((entrySpot + bar.highOffset).toFixed(market.pip));
+            const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(market.pip));
+            const endTime = Date.now() + durMin * 60 * 1000;
+            activePair = {
+              status: 'OPEN',
+              entrySpot: entrySpot,
+              highLevel: highLevel,
+              lowLevel: lowLevel,
+              endTime: endTime,
+              touchedOutside: false,
+              rangeText: rangeOk ? 'Opened #' + buyRangeRes.value.buy.contract_id : 'Buy failed',
+              missText: missOk ? 'Opened #' + buyMissRes.value.buy.contract_id : 'Buy failed'
+            };
+            renderKpis();
+            renderMonitor();
+
+            const timeoutMs = Math.max(60000, durMin * 60 * 1000 + 45000);
+            const settlePromises = [];
+            if (rangeOk) {
+              settlePromises.push(waitSettlement(buyRangeRes.value.buy.contract_id, 'RANGE', timeoutMs));
+            } else {
+              usedStakeRange = 0;
+              log('Warning: RANGE leg failed (' + (buyRangeRes.reason && buyRangeRes.reason.message) + ')');
+            }
+            if (missOk) {
+              settlePromises.push(waitSettlement(buyMissRes.value.buy.contract_id, 'EXPIRYMISS', timeoutMs));
+            } else {
+              usedStakeMiss = 0;
+              log('Warning: EXPIRYMISS leg failed (' + (buyMissRes.reason && buyMissRes.reason.message) + ')');
+            }
+
+            const settledList = await Promise.all(settlePromises);
+            let idx = 0;
+            if (rangeOk) {
+              profitRange = r2(Number(settledList[idx++].profit));
+            }
+            if (missOk) {
+              profitMiss = r2(Number(settledList[idx++].profit));
+            }
+          }
+
+          activePair = null;
+          if (!running) return;
+
+          state.rounds = roundNum;
+          const totalStake = r2(usedStakeRange + usedStakeMiss);
+          const pairProfit = r2(profitRange + profitMiss);
+          state.pnl = r2(state.pnl + pairProfit);
+          if (mode === 'paper') {
+            state.balance = r2(state.balance + pairProfit);
+          }
+
+          const roundTag = stepUsed === 0 ? '#' + roundNum : 'Rec ' + stepUsed + ' #' + roundNum;
+          if (usedStakeRange > 0) {
+            addLedger({
+              label: 'Vol 25',
+              target: 'Stays Between (RANGE)',
+              stake: usedStakeRange,
+              profit: profitRange,
+              round: roundTag
+            });
+          }
+          if (usedStakeMiss > 0) {
+            addLedger({
+              label: 'Vol 25',
+              target: 'Ends Outside (EXPIRYMISS)',
+              stake: usedStakeMiss,
+              profit: profitMiss,
+              round: roundTag
+            });
+          }
+          addLedger({
+            label: 'Vol 25 Pair',
+            target: 'Combined Net (' + durMin + 'm)',
+            stake: totalStake,
+            profit: pairProfit,
+            round: 'NET ' + roundTag
+          });
+
+          if (pairProfit >= 0) {
+            state.lossPool = Math.max(0, r2(state.lossPool - pairProfit));
+            if (state.lossPool === 0) state.step = 0;
+            log(
+              'Round #' + roundNum + ' WIN -> RANGE ' +
+              (profitRange >= 0 ? '+$' : '-$') + Math.abs(profitRange).toFixed(2) +
+              ' | EXPIRYMISS ' +
+              (profitMiss >= 0 ? '+$' : '-$') + Math.abs(profitMiss).toFixed(2) +
+              ' | NET +$' + pairProfit.toFixed(2) +
+              (state.lossPool > 0 ? ' (Remaining pool: $' + state.lossPool.toFixed(2) + ')' : ' (Back to Base Stake)')
+            );
+          } else {
+            state.lossPool = r2(state.lossPool + Math.abs(pairProfit));
+            state.step += 1;
+            log(
+              'Round #' + roundNum + ' LOSS -> RANGE ' +
+              (profitRange >= 0 ? '+$' : '-$') + Math.abs(profitRange).toFixed(2) +
+              ' | EXPIRYMISS ' +
+              (profitMiss >= 0 ? '+$' : '-$') + Math.abs(profitMiss).toFixed(2) +
+              ' | NET -$' + Math.abs(pairProfit).toFixed(2) +
+              ' -> Recovery pool $' + state.lossPool.toFixed(2)
+            );
+          }
+
+          state.cooldownUntil = Date.now() + 3000;
+          renderKpis();
+          renderMonitor();
+
+          if (state.pnl >= tp) {
+            const waitMins = Math.max(0, Math.min(1440, Math.round(Number(el('tpCooldown').value) || 0)));
+            if (waitMins > 0) {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + waitMins + ' min before next round.');
+              stopSession(waitMins);
+            } else {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Engine stopped.');
+              stopSession(0);
+            }
+          } else if (state.pnl <= -sl) {
+            log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + ' / -$' + sl.toFixed(2) + '). Engine stopped.');
+            stopSession(0);
+          }
+        } catch (err) {
+          activePair = null;
+          if (running) {
+            log('Cycle skipped: ' + err.message);
+            state.cooldownUntil = Date.now() + 4000;
+          }
+        } finally {
+          activePair = null;
+          state.busy = false;
+          renderKpis();
+          renderMonitor();
+        }
+      }
+
+      function clearTransport() {
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (simTimer) { clearInterval(simTimer); simTimer = null; }
+        pending.forEach((p) => { clearTimeout(p.timer); p.reject(new Error('Reconnecting')); });
+        pending.clear();
+        if (ws) {
+          const old = ws;
+          ws = null;
+          try { old.onclose = null; old.close(); } catch {}
+        }
+      }
+
+      function scheduleReconnect(reason) {
+        if (!running || reconnectTimer || connecting) return;
+        log(reason);
+        el('connText').textContent = 'Reconnecting...';
+        clearTransport();
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (running) void connectTransport();
+        }, 2500);
+      }
+
+      async function connectTransport() {
+        if (!running || connecting) return;
+        connecting = true;
+        clearTransport();
+        try {
+          if (mode === 'live') {
+            const tok = cleanAscii(el('token').value);
+            const acct = cleanAscii(accountEnv === 'real' ? el('realAccountId').value : el('demoAccountId').value);
+            const appId = cleanAscii(el('appId').value) || '1089';
+            const envTag = accountEnv === 'real' ? 'Real' : 'Demo';
+            if (authMethod === 'pat') {
+              isPat = true;
+              const resp = await fetch('https://api.derivws.com/trading/v1/options/accounts/' + encodeURIComponent(acct) + '/otp', {
+                method: 'POST',
+                headers: {
+                  'Authorization': 'Bearer ' + tok,
+                  'Deriv-App-ID': appId,
+                  'Content-Type': 'application/json'
+                }
+              });
+              const rawText = await resp.text().catch(() => '');
+              let j = null;
+              try { j = rawText ? JSON.parse(rawText) : null; } catch {}
+              if (!resp.ok) {
+                throw new Error('PAT OTP failed (' + resp.status + '): ' + ((j && j.message) || rawText.slice(0, 140) || resp.statusText));
+              }
+              const wsUrl = (j && j.data && j.data.url) || (j && j.url);
+              if (!wsUrl) throw new Error('PAT OTP response missing WebSocket URL.');
+              await openWs(wsUrl);
+              const bal = await sendRpc({ balance: 1 });
+              if (bal.balance) { state.balance = bal.balance.balance; state.currency = bal.balance.currency || 'USD'; }
+              sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
+            } else {
+              isPat = false;
+              await openWs('wss://ws.derivws.com/websockets/v3?app_id=' + encodeURIComponent(appId));
+              const auth = await sendRpc({ authorize: tok });
+              state.balance = auth.authorize.balance; state.currency = auth.authorize.currency || 'USD';
+            }
+            if (!running || !ws) return;
+            ws.send(JSON.stringify({ ticks: SYMBOL, subscribe: 1 }));
+            el('connText').textContent = 'Live · ' + envTag;
+            log(envTag + ' session connected. Streaming Volatility 25 Index (R_25)...');
+            renderKpis();
+          } else {
+            try {
+              await openWs('wss://api.derivws.com/trading/v1/options/ws/public');
+              if (!running || !ws) return;
+              ws.send(JSON.stringify({ ticks: SYMBOL, subscribe: 1 }));
+              el('connText').textContent = 'Paper · Live Deriv Ticks';
+              log('Paper Dry-Run connected to Deriv public ticks (R_25).');
+            } catch {
+              if (!running) return;
+              el('connText').textContent = 'Paper · Synthetic Sim';
+              log('Offline simulator active on R_25.');
+              pushTick(SYMBOL, Number(market.sim.toFixed(market.pip)));
+              simTimer = setInterval(() => {
+                market.sim += (Math.random() - 0.5) * 0.36;
+                pushTick(SYMBOL, Number(market.sim.toFixed(market.pip)));
+              }, 1000);
+            }
+          }
+        } catch (err) {
+          connecting = false;
+          scheduleReconnect('Connection error (' + err.message + ') — retrying in 2.5s...');
+          return;
+        }
+        connecting = false;
+      }
+
+      async function startSession() {
+        clearTpCooldown();
+        if (mode === 'live') {
+          const tok = cleanAscii(el('token').value);
+          const acct = cleanAscii(accountEnv === 'real' ? el('realAccountId').value : el('demoAccountId').value);
+          if (!tok) { log('Missing token.'); return; }
+          if (authMethod === 'pat' && !acct) {
+            log('Missing ' + (accountEnv === 'real' ? 'Real' : 'Demo') + ' Account ID for PAT OTP.');
+            return;
+          }
+        }
+
+        running = true;
+        el('startBtn').textContent = 'Stop Engine';
+        el('startBtn').classList.add('stop');
+
+        if (worker) { worker.postMessage('stop'); worker.terminate(); worker = null; }
+        const code = 'let i=setInterval(()=>postMessage(1),500);onmessage=e=>{if(e.data==="stop"){clearInterval(i);close();}};';
+        worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'application/javascript' })));
+        worker.onmessage = () => {
+          if (!running) return;
+          const now = Date.now();
+          if (ws && ws.readyState === 1 && now - state.lastPing > 24000) {
+            state.lastPing = now;
+            ws.send(JSON.stringify({ ping: 1 }));
+          }
+          if (mode === 'live' && ws && ws.readyState === 1 && state.lastMsg > 0 && now - state.lastMsg > 45000) {
+            scheduleReconnect('Stale socket detected — reconnecting...');
+            return;
+          }
+          renderMonitor();
+          renderKpis();
+          const transportReady = mode === 'paper' || (ws && ws.readyState === 1);
+          if (transportReady && market.price > 0 && !state.busy && now >= state.cooldownUntil) {
+            void runDualCycle();
+          }
+        };
+
+        await connectTransport();
+      }
+
+      function stopSession(repeatMinutes) {
+        clearTpCooldown();
+        running = false;
+        connecting = false;
+        activePair = null;
+        if (worker) { worker.postMessage('stop'); worker.terminate(); worker = null; }
+        clearTransport();
+        while (tickListeners.length) tickListeners.pop();
+
+        if (repeatMinutes && repeatMinutes > 0) {
+          const targetAt = Date.now() + repeatMinutes * 60 * 1000;
+          el('startBtn').textContent = 'Cancel TP Wait';
+          el('startBtn').classList.add('stop');
+          const updateWaitLabel = () => {
+            const remSec = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
+            const mm = Math.floor(remSec / 60);
+            const ss = remSec % 60;
+            el('connText').textContent = 'TP Wait · ' + mm + 'm ' + String(ss).padStart(2, '0') + 's';
+          };
+          updateWaitLabel();
+          tpCooldownTick = setInterval(updateWaitLabel, 1000);
+          tpCooldownTimer = setTimeout(() => {
+            clearTpCooldown();
+            state.pnl = 0; state.lossPool = 0; state.step = 0; state.rounds = 0; state.cooldownUntil = 0;
+            if (mode === 'paper') state.balance = 1000;
+            renderKpis();
+            renderMonitor();
+            log('TP cooldown (' + repeatMinutes + 'm) finished — starting next round.');
+            void startSession();
+          }, repeatMinutes * 60 * 1000);
+        } else {
+          el('startBtn').textContent = 'Start Engine';
+          el('startBtn').classList.remove('stop');
+          el('connText').textContent = 'Stopped';
+          renderKpis();
+          renderMonitor();
+        }
+      }
+
+      el('startBtn').onclick = () => {
+        if (running || tpCooldownTimer) stopSession(0);
+        else void startSession();
+      };
+      el('resetBtn').onclick = () => {
+        if (running || tpCooldownTimer) stopSession(0);
+        state.pnl = 0; state.lossPool = 0; state.step = 0; state.rounds = 0; state.cooldownUntil = 0;
+        if (mode === 'paper') state.balance = 1000;
+        el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';
+        renderKpis();
+        renderMonitor();
+      };
+
+      renderKpis();
+      renderMonitor();
+    })();
+  </script>
+</body>
+</html>

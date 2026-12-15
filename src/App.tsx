@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Download, Lock, LogOut } from 'lucide-react';
+import { Download, Lock, LogOut, Moon, Sun } from 'lucide-react';
 import { STANDALONE_BOT_HTML } from './standaloneBot';
 
 interface MarketDef {
@@ -13,6 +13,8 @@ interface MarketDef {
 type TradeMode = 'paper' | 'live';
 type AccountEnv = 'demo' | 'real';
 type AuthMethod = 'pat' | 'token';
+type MainStrategy = 'differ_accu' | 'differ_only';
+type ThemeMode = 'dark' | 'light';
 type ContractKind = 'ACCU' | 'DIGITDIFF' | null;
 
 interface ScheduleConfig {
@@ -20,6 +22,23 @@ interface ScheduleConfig {
   startTime: string;
   stopTime: string;
   timeZone: string;
+}
+
+interface ActiveRecoveryPair {
+  status: 'OPEN';
+  symbol: string;
+  spot: number;
+  entrySpot: number;
+  highLevel: number;
+  lowLevel: number;
+  highStr: string;
+  lowStr: string;
+  stakeRange: number;
+  stakeMiss: number;
+  endTime: number;
+  touchedOutside: boolean;
+  rangeText: string;
+  missText: string;
 }
 
 interface MarketRow {
@@ -56,6 +75,7 @@ interface PublicBotState {
   currency: string;
   lossPool: number;
   step: number;
+  activeRecoveryPair: ActiveRecoveryPair | null;
   marketRows: MarketRow[];
   ledger: LedgerEntry[];
   logs: Array<{ id: number; text: string }>;
@@ -63,6 +83,7 @@ interface PublicBotState {
     mode: TradeMode;
     accountEnv: AccountEnv;
     authMethod: AuthMethod;
+    mainStrategy: MainStrategy;
     demoAccountId: string;
     realAccountId: string;
     appId: string;
@@ -73,6 +94,9 @@ interface PublicBotState {
     tp: number;
     sl: number;
     tpCooldownMinutes: number;
+    recoveryDurationMin: number;
+    recoveryHighBarrier: number;
+    recoveryLowBarrier: number;
     schedule: ScheduleConfig;
   };
 }
@@ -97,6 +121,12 @@ const COMMON_TIMEZONES = [
   'Asia/Singapore',
 ];
 
+function formatBarrierStr(val: string, sign: '+' | '-'): string {
+  const num = parseFloat(String(val).replace(/[^\d.-]/g, ''));
+  const mag = Number.isFinite(num) && Math.abs(num) > 0 ? Math.abs(num) : sign === '+' ? 1.251 : 1.25;
+  return `${sign}${mag.toFixed(3)}`;
+}
+
 export default function App() {
   const browserTz = useMemo(() => {
     try {
@@ -110,6 +140,31 @@ export default function App() {
     const list = [browserTz, ...COMMON_TIMEZONES];
     return Array.from(new Set(list));
   }, [browserTz]);
+
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem('steadyedge_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('steadyedge_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   // Memory-only admin Bearer token (never persisted in localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -134,6 +189,7 @@ export default function App() {
   const [mode, setMode] = useState<TradeMode>('paper');
   const [accountEnv, setAccountEnv] = useState<AccountEnv>('demo');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('pat');
+  const [mainStrategy, setMainStrategy] = useState<MainStrategy>('differ_accu');
   const [demoAccountId, setDemoAccountId] = useState('');
   const [realAccountId, setRealAccountId] = useState('');
   const [appId, setAppId] = useState('34ZPunMz335VLx0Liy0Jy');
@@ -144,6 +200,9 @@ export default function App() {
   const [tpInput, setTpInput] = useState('10');
   const [slInput, setSlInput] = useState('15');
   const [tpCooldownInput, setTpCooldownInput] = useState('38');
+  const [recDurationInput, setRecDurationInput] = useState('2');
+  const [recHighBarrierInput, setRecHighBarrierInput] = useState('+1.251');
+  const [recLowBarrierInput, setRecLowBarrierInput] = useState('-1.250');
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedStart, setSchedStart] = useState('08:00');
   const [schedStop, setSchedStop] = useState('22:00');
@@ -151,23 +210,30 @@ export default function App() {
 
   const formHydratedRef = useRef(false);
 
-  const hydrateFormFromServer = useCallback((st: PublicBotState) => {
-    const c = st.config;
-    setMode(c.mode);
-    setAccountEnv(c.accountEnv);
-    setAuthMethod(c.authMethod);
-    setDemoAccountId(c.demoAccountId || '');
-    setRealAccountId(c.realAccountId || '');
-    setAppId(c.appId || (c.authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'));
-    setStakeInput(String(c.stake));
-    setTpInput(String(c.tp));
-    setSlInput(String(c.sl));
-    setTpCooldownInput(String(c.tpCooldownMinutes ?? 38));
-    setSchedEnabled(Boolean(c.schedule.enabled));
-    setSchedStart(c.schedule.startTime || '08:00');
-    setSchedStop(c.schedule.stopTime || '22:00');
-    setSchedTz(c.schedule.timeZone || browserTz);
-  }, [browserTz]);
+  const hydrateFormFromServer = useCallback(
+    (st: PublicBotState) => {
+      const c = st.config;
+      setMode(c.mode);
+      setAccountEnv(c.accountEnv);
+      setAuthMethod(c.authMethod);
+      setMainStrategy(c.mainStrategy === 'differ_only' ? 'differ_only' : 'differ_accu');
+      setDemoAccountId(c.demoAccountId || '');
+      setRealAccountId(c.realAccountId || '');
+      setAppId(c.appId || (c.authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'));
+      setStakeInput(String(c.stake));
+      setTpInput(String(c.tp));
+      setSlInput(String(c.sl));
+      setTpCooldownInput(String(c.tpCooldownMinutes ?? 38));
+      setRecDurationInput(String(c.recoveryDurationMin ?? 2));
+      setRecHighBarrierInput(`+${Number(c.recoveryHighBarrier || 1.251).toFixed(3)}`);
+      setRecLowBarrierInput(`-${Number(c.recoveryLowBarrier || 1.25).toFixed(3)}`);
+      setSchedEnabled(Boolean(c.schedule.enabled));
+      setSchedStart(c.schedule.startTime || '08:00');
+      setSchedStop(c.schedule.stopTime || '22:00');
+      setSchedTz(c.schedule.timeZone || browserTz);
+    },
+    [browserTz]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -306,6 +372,7 @@ export default function App() {
     mode,
     accountEnv,
     authMethod,
+    mainStrategy,
     demoAccountId: demoAccountId.trim(),
     realAccountId: realAccountId.trim(),
     appId: appId.trim() || (authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'),
@@ -319,6 +386,12 @@ export default function App() {
       0,
       Math.min(1440, Math.round(Number(tpCooldownInput) || 0))
     ),
+    recoveryDurationMin: Math.max(
+      1,
+      Math.min(60, Math.round(Number(recDurationInput) || 2))
+    ),
+    recoveryHighBarrier: formatBarrierStr(recHighBarrierInput, '+'),
+    recoveryLowBarrier: formatBarrierStr(recLowBarrierInput, '-'),
     schedule: {
       enabled: schedEnabled,
       startTime: schedStart,
@@ -357,6 +430,11 @@ export default function App() {
     setAccountEnv(nextEnv);
     if (serverState?.running) return;
     await handleSaveConfig({ accountEnv: nextEnv });
+  };
+
+  const handleSwitchMainStrategy = async (nextStrategy: MainStrategy) => {
+    setMainStrategy(nextStrategy);
+    await handleSaveConfig({ mainStrategy: nextStrategy });
   };
 
   const handleToggleEngine = async () => {
@@ -433,6 +511,7 @@ export default function App() {
   const balance = serverState?.balance ?? 1000;
   const lossPool = serverState?.lossPool ?? 0;
   const step = serverState?.step ?? 0;
+  const activeRecoveryPair = serverState?.activeRecoveryPair ?? null;
   const marketRows = serverState?.marketRows ?? [];
   const ledger = serverState?.ledger ?? [];
   const logs = serverState?.logs ?? [];
@@ -444,25 +523,54 @@ export default function App() {
   const tpNumeric = Math.max(0.5, parseFloat(tpInput) || 10);
   const slNumeric = Math.max(0.35, parseFloat(slInput) || 15);
 
+  const recoveryCountdownText = useMemo(() => {
+    if (!activeRecoveryPair) return '';
+    const remSec = Math.max(0, Math.ceil((activeRecoveryPair.endTime - Date.now()) / 1000));
+    return `${Math.floor(remSec / 60)}m ${String(remSec % 60).padStart(2, '0')}s left`;
+  }, [activeRecoveryPair, serverState]);
+
+  const inputClass =
+    'w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent';
+
   if (authState.loading) {
     return (
-      <div className="min-h-screen bg-[#0b1120] text-[#f8fafc] flex items-center justify-center p-6">
-        <div className="text-sm text-[#94a3b8]">Loading SteadyEdge Cloud...</div>
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] flex items-center justify-center p-6">
+        <div className="text-sm text-slate-500 dark:text-[#94a3b8]">Loading SteadyEdge Cloud...</div>
       </div>
     );
   }
 
   if (!authState.authenticated || !authToken) {
     return (
-      <div className="min-h-screen bg-[#0b1120] text-[#f8fafc] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-[#111827] border border-[#1e293b] rounded-[10px] p-6">
-          <div className="flex items-center gap-2.5 mb-2">
-            <Lock className="w-4 h-4 text-[#2563eb]" aria-hidden="true" />
-            <h1 className="text-lg font-semibold tracking-tight">
-              {authState.needsSetup ? 'Set Cloud Admin Password' : 'SteadyEdge Cloud Sign In'}
-            </h1>
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-6">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div className="flex items-center gap-2.5">
+              <Lock className="w-4 h-4 text-[#2563eb]" aria-hidden="true" />
+              <h1 className="text-lg font-semibold tracking-tight">
+                {authState.needsSetup ? 'Set Cloud Admin Password' : 'SteadyEdge Cloud Sign In'}
+              </h1>
+            </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  Light
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  Dark
+                </>
+              )}
+            </button>
           </div>
-          <p className="text-xs text-[#94a3b8] mb-5 leading-relaxed">
+          <p className="text-xs text-slate-500 dark:text-[#94a3b8] mb-5 leading-relaxed">
             {authState.needsSetup
               ? 'Create a private admin password to protect your 24/7 Deriv bot controls. You can also set BOT_ADMIN_PASSWORD in Render Environment Variables.'
               : 'Enter your admin password to view live positions, switch Demo/Real accounts, or update TP/SL and schedules.'}
@@ -470,7 +578,7 @@ export default function App() {
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">
             <div>
-              <label htmlFor="adminPwd" className="block text-xs font-medium text-[#94a3b8] mb-1.5">
+              <label htmlFor="adminPwd" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1.5">
                 Admin Password
               </label>
               <input
@@ -480,13 +588,13 @@ export default function App() {
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder={authState.needsSetup ? 'Minimum 6 characters' : 'Enter password'}
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
               />
             </div>
 
             {authState.needsSetup && (
               <div>
-                <label htmlFor="adminPwdConfirm" className="block text-xs font-medium text-[#94a3b8] mb-1.5">
+                <label htmlFor="adminPwdConfirm" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1.5">
                   Confirm Password
                 </label>
                 <input
@@ -496,13 +604,13 @@ export default function App() {
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
                   placeholder="Re-enter password"
-                  className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                 />
               </div>
             )}
 
             {authError && (
-              <div className="text-xs text-[#ef4444] bg-[#ef4444]/10 border border-[#ef4444]/30 rounded-lg px-3 py-2">
+              <div className="text-xs text-red-600 dark:text-[#ef4444] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
                 {authError}
               </div>
             )}
@@ -520,12 +628,12 @@ export default function App() {
             </button>
           </form>
 
-          <div className="mt-4 pt-4 border-t border-[#1e293b] flex items-center justify-between gap-3">
-            <span className="text-xs text-[#94a3b8]">Need offline HTML copy?</span>
+          <div className="mt-4 pt-4 border-t border-slate-200 dark:border-[#1e293b] flex items-center justify-between gap-3">
+            <span className="text-xs text-slate-500 dark:text-[#94a3b8]">Need offline HTML copy?</span>
             <button
               type="button"
               onClick={handleExportHtml}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#334155] bg-[#0b1120] hover:bg-[#1e293b] text-xs font-medium text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Export HTML
@@ -537,59 +645,84 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b1120] text-[#f8fafc]">
-      <header className="h-14 border-b border-[#1e293b] bg-[#111827] px-6 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc]">
+      <header className="h-14 border-b border-slate-200 bg-white dark:border-[#1e293b] dark:bg-[#111827] px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-6">
         <span className="font-semibold text-base tracking-tight whitespace-nowrap shrink-0">
           SteadyEdge
         </span>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm text-[#94a3b8]">
-          <a href="#markets" className="hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+        <nav className="hidden md:flex items-center gap-6 text-sm text-slate-600 dark:text-[#94a3b8]">
+          <a href="#markets" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
             Signals
           </a>
-          <a href="#ledger" className="hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+          <a href="#ledger" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
             Ledger
           </a>
-          <a href="#activity" className="hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+          <a href="#activity" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
             Activity
           </a>
         </nav>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="font-mono-tabular text-xs text-[#94a3b8] whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <span className="hidden sm:inline font-mono-tabular text-xs text-slate-500 dark:text-[#94a3b8] whitespace-nowrap shrink-0">
             {connText}
           </span>
           <button
             type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                Light
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                Dark
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={handleExportHtml}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#334155] bg-[#0b1120] hover:bg-[#1e293b] text-xs font-medium text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Export HTML
+            <span className="hidden sm:inline">Export HTML</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogout()}
             title="Sign out"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#334155] bg-[#0b1120] hover:bg-[#1e293b] text-xs font-medium text-[#94a3b8] hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-600 hover:text-slate-900 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#94a3b8] dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            Sign Out
+            <span className="hidden sm:inline">Sign Out</span>
           </button>
         </div>
       </header>
 
-      <main className="max-w-[1380px] mx-auto p-6 grid grid-cols-1 lg:grid-cols-[350px_1fr] gap-6 items-start">
-        <section className="bg-[#111827] border border-[#1e293b] rounded-[10px] p-5">
-          <h2 className="text-base font-semibold mb-3.5">Controls</h2>
+      <main className="max-w-[1380px] mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
+        <section className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
+          <div className="flex items-center justify-between gap-2 mb-3.5">
+            <h2 className="text-base font-semibold">Controls</h2>
+            <span className="sm:hidden font-mono-tabular text-xs text-slate-500 dark:text-[#94a3b8] truncate">
+              {connText}
+            </span>
+          </div>
 
-          <div className="grid grid-cols-2 gap-1 bg-[#0b1120] p-1 rounded-lg border border-[#1e293b] mb-3.5">
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg mb-3.5">
             <button
               type="button"
               disabled={running}
               onClick={() => setMode('paper')}
               className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                mode === 'paper' ? 'bg-[#1e293b] text-[#f8fafc]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                mode === 'paper'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1e293b] dark:text-[#f8fafc]'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
               }`}
             >
               Paper Dry-Run
@@ -599,17 +732,53 @@ export default function App() {
               disabled={running}
               onClick={() => setMode('live')}
               className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                mode === 'live' ? 'bg-[#1e293b] text-[#f8fafc]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                mode === 'live'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1e293b] dark:text-[#f8fafc]'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
               }`}
             >
               Live Trade
             </button>
           </div>
 
+          <div className="mb-4">
+            <div className="text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1.5">
+              Main Trade Strategy
+            </div>
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleSwitchMainStrategy('differ_accu')}
+                className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  mainStrategy === 'differ_accu'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+                }`}
+              >
+                Differs + Accu
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleSwitchMainStrategy('differ_only')}
+                className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  mainStrategy === 'differ_only'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+                }`}
+              >
+                Differs Only
+              </button>
+            </div>
+          </div>
+
           {mode === 'live' && (
-            <div className="mb-4 pb-4 border-b border-[#1e293b]">
-              <div className="text-xs font-medium text-[#94a3b8] mb-1.5">Active Deriv Account</div>
-              <div className="grid grid-cols-2 gap-1 bg-[#0b1120] p-1 rounded-lg border border-[#1e293b] mb-3.5">
+            <div className="mb-4 pb-4 border-b border-slate-200 dark:border-[#1e293b]">
+              <div className="text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1.5">
+                Active Deriv Account
+              </div>
+              <div className="grid grid-cols-2 gap-1 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg mb-3.5">
                 <button
                   type="button"
                   disabled={running || busyAction}
@@ -617,7 +786,7 @@ export default function App() {
                   className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                     accountEnv === 'demo'
                       ? 'bg-[#2563eb] text-white'
-                      : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
                   }`}
                 >
                   Demo Account
@@ -629,14 +798,14 @@ export default function App() {
                   className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                     accountEnv === 'real'
                       ? 'bg-[#dc2626] text-white'
-                      : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
                   }`}
                 >
                   Real Account
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-1 bg-[#0b1120] p-1 rounded-lg border border-[#1e293b] mb-3.5">
+              <div className="grid grid-cols-2 gap-1 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg mb-3.5">
                 <button
                   type="button"
                   disabled={running}
@@ -647,7 +816,9 @@ export default function App() {
                     }
                   }}
                   className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                    authMethod === 'pat' ? 'bg-[#1e293b] text-[#f8fafc]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                    authMethod === 'pat'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1e293b] dark:text-[#f8fafc]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
                   }`}
                 >
                   PAT (OTP)
@@ -662,7 +833,9 @@ export default function App() {
                     }
                   }}
                   className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
-                    authMethod === 'token' ? 'bg-[#1e293b] text-[#f8fafc]' : 'text-[#94a3b8] hover:text-[#f8fafc]'
+                    authMethod === 'token'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-[#1e293b] dark:text-[#f8fafc]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
                   }`}
                 >
                   API Token
@@ -673,7 +846,7 @@ export default function App() {
                 <>
                   <div className="grid grid-cols-2 gap-2.5 mb-3">
                     <div>
-                      <label htmlFor="demoAccountId" className="block text-xs font-medium text-[#94a3b8] mb-1">
+                      <label htmlFor="demoAccountId" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                         Demo Account ID
                       </label>
                       <input
@@ -682,11 +855,11 @@ export default function App() {
                         value={demoAccountId}
                         onChange={(e) => setDemoAccountId(e.target.value)}
                         placeholder="DOT93151656"
-                        className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                        className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-2 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                       />
                     </div>
                     <div>
-                      <label htmlFor="realAccountId" className="block text-xs font-medium text-[#94a3b8] mb-1">
+                      <label htmlFor="realAccountId" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                         Real Account ID
                       </label>
                       <input
@@ -695,21 +868,21 @@ export default function App() {
                         value={realAccountId}
                         onChange={(e) => setRealAccountId(e.target.value)}
                         placeholder="ROT91851064"
-                        className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                        className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-2 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                       />
                     </div>
                   </div>
 
                   <div className="mb-3">
                     <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="patToken" className="text-xs font-medium text-[#94a3b8]">
+                      <label htmlFor="patToken" className="text-xs font-medium text-slate-600 dark:text-[#94a3b8]">
                         Personal Access Token (PAT)
                       </label>
                       {hasToken && (
                         <button
                           type="button"
                           onClick={() => void handleSaveConfig({ clearToken: true })}
-                          className="text-[11px] text-[#94a3b8] hover:text-[#ef4444] cursor-pointer"
+                          className="text-[11px] text-slate-500 hover:text-red-600 dark:text-[#94a3b8] dark:hover:text-[#ef4444] cursor-pointer"
                         >
                           Clear saved
                         </button>
@@ -721,9 +894,9 @@ export default function App() {
                       value={patInput}
                       onChange={(e) => setPatInput(e.target.value)}
                       placeholder={hasToken ? 'Saved in cloud (paste to replace)' : 'Paste PAT token'}
-                      className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                     />
-                    <p className="mt-1 text-[11px] text-[#94a3b8]">
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-[#94a3b8]">
                       One PAT works for both Demo (DOT) and Real (ROT) accounts.
                     </p>
                   </div>
@@ -732,14 +905,14 @@ export default function App() {
                 <>
                   <div className="mb-3">
                     <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="demoToken" className="text-xs font-medium text-[#94a3b8]">
+                      <label htmlFor="demoToken" className="text-xs font-medium text-slate-600 dark:text-[#94a3b8]">
                         Demo API Token (VRTC)
                       </label>
                       {hasDemoToken && (
                         <button
                           type="button"
                           onClick={() => void handleSaveConfig({ clearDemoToken: true })}
-                          className="text-[11px] text-[#94a3b8] hover:text-[#ef4444] cursor-pointer"
+                          className="text-[11px] text-slate-500 hover:text-red-600 dark:text-[#94a3b8] dark:hover:text-[#ef4444] cursor-pointer"
                         >
                           Clear saved
                         </button>
@@ -751,20 +924,20 @@ export default function App() {
                       value={demoTokenInput}
                       onChange={(e) => setDemoTokenInput(e.target.value)}
                       placeholder={hasDemoToken ? 'Saved in cloud (paste to replace)' : 'Paste Demo API Token'}
-                      className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                     />
                   </div>
 
                   <div className="mb-3">
                     <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="realToken" className="text-xs font-medium text-[#94a3b8]">
+                      <label htmlFor="realToken" className="text-xs font-medium text-slate-600 dark:text-[#94a3b8]">
                         Real API Token (CR)
                       </label>
                       {hasRealToken && (
                         <button
                           type="button"
                           onClick={() => void handleSaveConfig({ clearRealToken: true })}
-                          className="text-[11px] text-[#94a3b8] hover:text-[#ef4444] cursor-pointer"
+                          className="text-[11px] text-slate-500 hover:text-red-600 dark:text-[#94a3b8] dark:hover:text-[#ef4444] cursor-pointer"
                         >
                           Clear saved
                         </button>
@@ -776,14 +949,14 @@ export default function App() {
                       value={realTokenInput}
                       onChange={(e) => setRealTokenInput(e.target.value)}
                       placeholder={hasRealToken ? 'Saved in cloud (paste to replace)' : 'Paste Real API Token'}
-                      className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                     />
                   </div>
                 </>
               )}
 
               <div>
-                <label htmlFor="appId" className="block text-xs font-medium text-[#94a3b8] mb-1">
+                <label htmlFor="appId" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                   Deriv App ID
                 </label>
                 <input
@@ -792,7 +965,7 @@ export default function App() {
                   value={appId}
                   onChange={(e) => setAppId(e.target.value)}
                   placeholder="1089"
-                  className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-3 py-2 text-sm focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
                 />
               </div>
             </div>
@@ -800,7 +973,7 @@ export default function App() {
 
           <div className="grid grid-cols-2 gap-2.5 mb-4">
             <div>
-              <label htmlFor="stake" className="block text-xs font-medium text-[#94a3b8] mb-1">
+              <label htmlFor="stake" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                 Base Stake (USD)
               </label>
               <input
@@ -810,12 +983,12 @@ export default function App() {
                 min="0.35"
                 value={stakeInput}
                 onChange={(e) => setStakeInput(e.target.value)}
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-sm font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
 
             <div>
-              <label htmlFor="tp" className="block text-xs font-medium text-[#94a3b8] mb-1">
+              <label htmlFor="tp" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                 Take Profit (USD)
               </label>
               <input
@@ -825,12 +998,12 @@ export default function App() {
                 min="0.5"
                 value={tpInput}
                 onChange={(e) => setTpInput(e.target.value)}
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-sm font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
 
             <div>
-              <label htmlFor="sl" className="block text-xs font-medium text-[#94a3b8] mb-1">
+              <label htmlFor="sl" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                 Stop Loss (USD)
               </label>
               <input
@@ -840,12 +1013,12 @@ export default function App() {
                 min="0.35"
                 value={slInput}
                 onChange={(e) => setSlInput(e.target.value)}
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-sm font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
 
             <div>
-              <label htmlFor="tpCooldown" className="block text-xs font-medium text-[#94a3b8] mb-1">
+              <label htmlFor="tpCooldown" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
                 Wait After TP (min)
               </label>
               <input
@@ -857,13 +1030,60 @@ export default function App() {
                 value={tpCooldownInput}
                 onChange={(e) => setTpCooldownInput(e.target.value)}
                 title="Minutes to wait after Take Profit is reached before starting next round (0 = stop)"
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-2 text-sm font-mono-tabular focus:outline-2 focus:outline-[#2563eb] focus:border-transparent"
+                className={`${inputClass} font-mono-tabular`}
               />
             </div>
           </div>
 
-          <div className="mb-4 pt-3.5 border-t border-[#1e293b]">
-            <label className="flex items-center justify-between gap-2 text-xs font-medium text-[#f8fafc] mb-2.5 cursor-pointer">
+          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
+            <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
+              Recovery · Vol 25 Dual Range/Ends
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label htmlFor="recDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Dur (min)
+                </label>
+                <input
+                  id="recDur"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max="60"
+                  value={recDurationInput}
+                  onChange={(e) => setRecDurationInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+              <div>
+                <label htmlFor="recHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  High (+)
+                </label>
+                <input
+                  id="recHigh"
+                  type="text"
+                  value={recHighBarrierInput}
+                  onChange={(e) => setRecHighBarrierInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+              <div>
+                <label htmlFor="recLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Low (-)
+                </label>
+                <input
+                  id="recLow"
+                  type="text"
+                  value={recLowBarrierInput}
+                  onChange={(e) => setRecLowBarrierInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
+            <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2.5 cursor-pointer">
               <span>Daily 24/7 Cloud Schedule</span>
               <input
                 type="checkbox"
@@ -875,7 +1095,7 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-2.5 mb-2.5">
               <div>
-                <label htmlFor="schedStart" className="block text-[11px] text-[#94a3b8] mb-1">
+                <label htmlFor="schedStart" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
                   Auto-Start
                 </label>
                 <input
@@ -883,11 +1103,11 @@ export default function App() {
                   type="time"
                   value={schedStart}
                   onChange={(e) => setSchedStart(e.target.value)}
-                  className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
                 />
               </div>
               <div>
-                <label htmlFor="schedStop" className="block text-[11px] text-[#94a3b8] mb-1">
+                <label htmlFor="schedStop" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
                   Auto-Stop
                 </label>
                 <input
@@ -895,20 +1115,20 @@ export default function App() {
                   type="time"
                   value={schedStop}
                   onChange={(e) => setSchedStop(e.target.value)}
-                  className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="schedTz" className="block text-[11px] text-[#94a3b8] mb-1">
+              <label htmlFor="schedTz" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
                 Time Zone
               </label>
               <select
                 id="schedTz"
                 value={schedTz}
                 onChange={(e) => setSchedTz(e.target.value)}
-                className="w-full bg-[#0b1120] text-[#f8fafc] border border-[#334155] rounded-lg px-2.5 py-1.5 text-xs focus:outline-2 focus:outline-[#2563eb]"
+                className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2.5 py-1.5 text-xs focus:outline-2 focus:outline-[#2563eb]"
               >
                 {tzOptions.map((tz) => (
                   <option key={tz} value={tz}>
@@ -920,13 +1140,13 @@ export default function App() {
           </div>
 
           {actionError && (
-            <div className="mb-3 text-xs text-[#ef4444] bg-[#ef4444]/10 border border-[#ef4444]/30 rounded-lg px-3 py-2">
+            <div className="mb-3 text-xs text-red-600 dark:text-[#ef4444] bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
               {actionError}
             </div>
           )}
 
           {saveNotice && (
-            <div className="mb-3 text-xs text-[#22c55e] bg-[#22c55e]/10 border border-[#22c55e]/30 rounded-lg px-3 py-2">
+            <div className="mb-3 text-xs text-emerald-600 dark:text-[#22c55e] bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2">
               {saveNotice}
             </div>
           )}
@@ -935,7 +1155,7 @@ export default function App() {
             type="button"
             disabled={busyAction}
             onClick={() => void handleSaveConfig()}
-            className="w-full mb-2 rounded-lg py-2 px-3 text-[13px] font-medium text-[#f8fafc] bg-[#0b1120] border border-[#334155] hover:bg-[#1e293b] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="w-full mb-2 rounded-lg py-2 px-3 text-[13px] font-medium text-slate-800 bg-slate-50 border border-slate-300 hover:bg-slate-100 dark:text-[#f8fafc] dark:bg-[#0b1120] dark:border-[#334155] dark:hover:bg-[#1e293b] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             Save Settings to Cloud
           </button>
@@ -960,7 +1180,7 @@ export default function App() {
               type="button"
               disabled={busyAction}
               onClick={() => void handleCancelWait()}
-              className="w-full mt-2 rounded-lg py-2 px-3 text-[13px] font-medium text-[#ef4444] border border-[#ef4444]/40 hover:bg-[#ef4444]/10 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="w-full mt-2 rounded-lg py-2 px-3 text-[13px] font-medium text-red-600 dark:text-[#ef4444] border border-red-500/40 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               Cancel TP Cooldown Wait
             </button>
@@ -970,23 +1190,27 @@ export default function App() {
             type="button"
             disabled={busyAction}
             onClick={() => void handleReset()}
-            className="w-full mt-2 rounded-lg py-2 px-3 text-[13px] text-[#94a3b8] border border-[#1e293b] hover:text-[#f8fafc] hover:bg-[#1e293b]/50 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="w-full mt-2 rounded-lg py-2 px-3 text-[13px] text-slate-600 border border-slate-200 hover:text-slate-900 hover:bg-slate-100 dark:text-[#94a3b8] dark:border-[#1e293b] dark:hover:text-[#f8fafc] dark:hover:bg-[#1e293b]/50 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             Reset Session
           </button>
 
-          <div className="mt-3 pt-3 border-t border-[#1e293b] text-xs text-[#94a3b8]">
-            Differs · Accumulator Hybrid · Stake increases to recover loss only
+          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs text-slate-500 dark:text-[#94a3b8]">
+            Main: {mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'} · Loss Recovery: Vol 25 Dual Range/Ends (stake scales to recover loss only)
           </div>
         </section>
 
         <section className="flex flex-col gap-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div className="bg-[#111827] border border-[#1e293b] rounded-[10px] px-4 py-3.5">
-              <div className="text-xs text-[#94a3b8] mb-1">Session P/L</div>
+            <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">
+              <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-1">Session P/L</div>
               <div
                 className={`text-xl font-semibold font-mono-tabular ${
-                  pnl > 0 ? 'text-[#22c55e]' : pnl < 0 ? 'text-[#ef4444]' : 'text-[#f8fafc]'
+                  pnl > 0
+                    ? 'text-emerald-600 dark:text-[#22c55e]'
+                    : pnl < 0
+                    ? 'text-red-600 dark:text-[#ef4444]'
+                    : 'text-slate-900 dark:text-[#f8fafc]'
                 }`}
               >
                 {pnl >= 0 ? '+$' : '-$'}
@@ -994,8 +1218,8 @@ export default function App() {
               </div>
             </div>
 
-            <div className="bg-[#111827] border border-[#1e293b] rounded-[10px] px-4 py-3.5">
-              <div className="text-xs text-[#94a3b8] mb-1">
+            <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">
+              <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-1">
                 Balance {mode === 'live' ? (accountEnv === 'real' ? '· Real' : '· Demo') : '· Paper'}
               </div>
               <div className="text-xl font-semibold font-mono-tabular">
@@ -1003,48 +1227,118 @@ export default function App() {
               </div>
             </div>
 
-            <div className="bg-[#111827] border border-[#1e293b] rounded-[10px] px-4 py-3.5">
-              <div className="text-xs text-[#94a3b8] mb-1">TP / SL</div>
+            <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">
+              <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-1">TP / SL</div>
               <div className="text-xl font-semibold font-mono-tabular">
                 +${tpNumeric.toFixed(0)} / -${slNumeric.toFixed(0)}
               </div>
             </div>
 
-            <div className="bg-[#111827] border border-[#1e293b] rounded-[10px] px-4 py-3.5">
-              <div className="text-xs text-[#94a3b8] mb-1">Recovery Pool</div>
-              <div className="text-xl font-semibold font-mono-tabular truncate">
+            <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">
+              <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-1">Recovery Pool</div>
+              <div
+                className={`text-xl font-semibold font-mono-tabular truncate ${
+                  lossPool > 0 ? 'text-amber-600 dark:text-[#f59e0b]' : ''
+                }`}
+              >
                 {lossPool > 0
-                  ? `Recover $${lossPool.toFixed(2)} (S${step})`
+                  ? `Rec $${lossPool.toFixed(2)} (S${step})`
                   : `Base ($${baseStakeNumeric.toFixed(2)})`}
               </div>
             </div>
           </div>
 
-          <div id="markets" className="bg-[#111827] border border-[#1e293b] rounded-[10px] p-5">
-            <h3 className="text-[15px] font-semibold mb-2.5">
-              Live Signal Matrix (Differs · Accumulator)
-            </h3>
+          {(lossPool > 0 || activeRecoveryPair) && (
+            <div className="bg-white border border-amber-300 dark:bg-[#111827] dark:border-amber-500/40 rounded-[10px] p-5">
+              <div className="flex items-center justify-between gap-3 mb-2.5">
+                <h3 className="text-[15px] font-semibold">
+                  Vol 25 Dual Recovery Monitor (R_25)
+                </h3>
+                <span className="font-mono-tabular text-xs font-medium text-amber-600 dark:text-[#f59e0b] whitespace-nowrap">
+                  {activeRecoveryPair ? recoveryCountdownText : `Target: $${lossPool.toFixed(2)}`}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                      <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Leg / Market</th>
+                      <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Spot / Stake</th>
+                      <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Low Barrier</th>
+                      <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">High Barrier</th>
+                      <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Live Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!activeRecoveryPair ? (
+                      <tr>
+                        <td colSpan={5} className="py-2.5 px-2.5 text-slate-500 dark:text-[#94a3b8]">
+                          Preparing Vol 25 Dual Range/Ends recovery pair to clear ${lossPool.toFixed(2)} loss...
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                          <td className="py-2 px-2.5 font-medium">Vol 25 (R_25) · Spot / Entry</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">
+                            {activeRecoveryPair.spot.toFixed(3)} / {activeRecoveryPair.entrySpot.toFixed(3)}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowLevel.toFixed(3)}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highLevel.toFixed(3)}</td>
+                          <td className="py-2 px-2.5 font-mono-tabular">{recoveryCountdownText}</td>
+                        </tr>
+                        <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                          <td className="py-2 px-2.5">Leg 1 · Stays Between (RANGE)</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">${activeRecoveryPair.stakeRange.toFixed(2)}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowStr}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highStr}</td>
+                          <td className="py-2 px-2.5 font-mono-tabular">{activeRecoveryPair.rangeText}</td>
+                        </tr>
+                        <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                          <td className="py-2 px-2.5">Leg 2 · Ends Outside (EXPIRYMISS)</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">${activeRecoveryPair.stakeMiss.toFixed(2)}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowStr}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highStr}</td>
+                          <td className="py-2 px-2.5 font-mono-tabular">{activeRecoveryPair.missText}</td>
+                        </tr>
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div id="markets" className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <h3 className="text-[15px] font-semibold">
+                Live Signal Matrix ({mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'})
+              </h3>
+              <span className="text-xs text-slate-500 dark:text-[#94a3b8] whitespace-nowrap">
+                {lossPool > 0 ? 'Recovery active' : 'Main scan'}
+              </span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
-                  <tr className="border-b border-[#1e293b]">
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Index</th>
-                    <th className="text-right text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Price</th>
-                    <th className="text-right text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">ATR / Calm</th>
-                    <th className="text-right text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Edge Score</th>
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Strategy / Signal</th>
+                  <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Index</th>
+                    <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Price</th>
+                    <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">ATR / Calm</th>
+                    <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Edge Score</th>
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Strategy / Signal</th>
                   </tr>
                 </thead>
                 <tbody>
                   {marketRows.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-2.5 px-2.5 text-[#94a3b8] border-b border-[#1e293b]">
+                      <td colSpan={5} className="py-2.5 px-2.5 text-slate-500 dark:text-[#94a3b8] border-b border-slate-200 dark:border-[#1e293b]">
                         Start cloud engine to stream live Volatility Indices.
                       </td>
                     </tr>
                   ) : (
                     marketRows.map((r) => (
-                      <tr key={r.def.symbol} className="border-b border-[#1e293b] hover:bg-[#1e293b]/30">
+                      <tr key={r.def.symbol} className="border-b border-slate-200 dark:border-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#1e293b]/30">
                         <td className="py-2 px-2.5">{r.def.label}</td>
                         <td className="py-2 px-2.5 text-right font-mono-tabular">
                           {r.price ? r.price.toFixed(r.def.pip) : '—'}
@@ -1062,30 +1356,30 @@ export default function App() {
             </div>
           </div>
 
-          <div id="ledger" className="bg-[#111827] border border-[#1e293b] rounded-[10px] p-5">
+          <div id="ledger" className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
             <h3 className="text-[15px] font-semibold mb-2.5">Execution Ledger</h3>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
-                  <tr className="border-b border-[#1e293b]">
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Time</th>
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Market</th>
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Contract</th>
-                    <th className="text-right text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Stake</th>
-                    <th className="text-right text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">P/L</th>
-                    <th className="text-left text-[11px] font-medium text-[#94a3b8] py-2 px-2.5">Mode</th>
+                  <tr className="border-b border-slate-200 dark:border-[#1e293b]">
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Time</th>
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Market</th>
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Contract</th>
+                    <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Stake</th>
+                    <th className="text-right text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">P/L</th>
+                    <th className="text-left text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] py-2 px-2.5">Mode</th>
                   </tr>
                 </thead>
                 <tbody>
                   {ledger.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-2.5 px-2.5 text-[#94a3b8] border-b border-[#1e293b]">
+                      <td colSpan={6} className="py-2.5 px-2.5 text-slate-500 dark:text-[#94a3b8] border-b border-slate-200 dark:border-[#1e293b]">
                         No trades executed yet.
                       </td>
                     </tr>
                   ) : (
                     ledger.map((row) => (
-                      <tr key={row.id} className="border-b border-[#1e293b] hover:bg-[#1e293b]/30">
+                      <tr key={row.id} className="border-b border-slate-200 dark:border-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#1e293b]/30">
                         <td className="py-2 px-2.5 font-mono-tabular">{row.time}</td>
                         <td className="py-2 px-2.5">{row.label}</td>
                         <td className="py-2 px-2.5">{row.target}</td>
@@ -1094,14 +1388,16 @@ export default function App() {
                         </td>
                         <td
                           className={`py-2 px-2.5 text-right font-mono-tabular font-semibold ${
-                            row.profit >= 0 ? 'text-[#22c55e]' : 'text-[#ef4444]'
+                            row.profit >= 0
+                              ? 'text-emerald-600 dark:text-[#22c55e]'
+                              : 'text-red-600 dark:text-[#ef4444]'
                           }`}
                         >
                           {row.profit >= 0 ? '+$' : '-$'}
                           {Math.abs(row.profit).toFixed(2)}
                         </td>
                         <td className="py-2 px-2.5">
-                          {row.step === 0 ? 'Base' : `Recovery S${row.step}`}
+                          {row.step === 0 ? 'Main' : `Recovery S${row.step}`}
                         </td>
                       </tr>
                     ))
@@ -1111,9 +1407,9 @@ export default function App() {
             </div>
           </div>
 
-          <div id="activity" className="bg-[#111827] border border-[#1e293b] rounded-[10px] p-5">
+          <div id="activity" className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
             <h3 className="text-[15px] font-semibold mb-2.5">Activity Log</h3>
-            <div className="max-h-[160px] overflow-y-auto font-mono-tabular text-xs text-[#94a3b8] leading-relaxed">
+            <div className="max-h-[180px] overflow-y-auto font-mono-tabular text-xs text-slate-600 dark:text-[#94a3b8] leading-relaxed">
               {logs.length === 0 ? (
                 <div>Ready.</div>
               ) : (

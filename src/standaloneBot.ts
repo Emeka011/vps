@@ -1,17 +1,22 @@
 export const STANDALONE_BOT_HTML = `<!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SteadyEdge — Differs & Accumulator Bot (Standalone)</title>
+  <title>SteadyEdge — Differs/Accu + Vol 25 Dual Recovery (Standalone)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #0b1120; --surface: #111827; --subtle: #1e293b; --border: #1e293b;
+      --bg: #0b1120; --surface: #111827; --subtle: #1e293b; --border: #1e293b; --input-border: #334155;
       --text: #f8fafc; --muted: #94a3b8; --accent: #2563eb; --accent-hover: #3b82f6;
-      --green: #16a34a; --amber: #d97706; --red: #dc2626;
+      --green: #22c55e; --amber: #f59e0b; --red: #ef4444; --row-hover: rgba(30,41,59,0.35);
+    }
+    html.light {
+      --bg: #f8fafc; --surface: #ffffff; --subtle: #ffffff; --border: #e2e8f0; --input-border: #cbd5e1;
+      --text: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-hover: #3b82f6;
+      --green: #16a34a; --amber: #d97706; --red: #dc2626; --row-hover: #f8fafc;
     }
     * { box-sizing: border-box; }
     body {
@@ -22,32 +27,40 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
     .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
     header {
       height: 56px; padding: 0 24px; border-bottom: 1px solid var(--border);
-      background: var(--surface); display: flex; align-items: center; justify-content: space-between;
+      background: var(--surface); display: flex; align-items: center; justify-content: space-between; gap: 16px;
     }
-    .wrap { max-width: 1380px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: 330px 1fr; gap: 24px; }
+    .hdr-right { display: flex; align-items: center; gap: 10px; }
+    .theme-btn {
+      border: 1px solid var(--input-border); background: var(--bg); color: var(--text);
+      border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .wrap { max-width: 1380px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: 350px 1fr; gap: 24px; }
     @media (max-width: 980px) { .wrap { grid-template-columns: 1fr; } }
     .panel {
       background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px;
     }
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
     .field input {
-      width: 100%; background: var(--bg); color: var(--text); border: 1px solid #334155;
-      border-radius: 8px; padding: 9px 11px; font-size: 14px; font-family: inherit;
+      width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--input-border);
+      border-radius: 8px; padding: 8px 10px; font-size: 14px; font-family: inherit;
     }
     .field input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg); padding: 4px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 14px; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg); padding: 4px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 12px; }
     .seg button {
       border: 0; background: transparent; color: var(--muted); padding: 7px 10px; border-radius: 6px;
       font-size: 13px; font-weight: 600; cursor: pointer;
     }
     .seg button.active { background: var(--subtle); color: var(--text); }
+    .seg button.active-primary { background: var(--accent); color: #fff; }
     .btn {
       width: 100%; border: 0; border-radius: 8px; padding: 11px 16px; font-size: 14px; font-weight: 600;
       cursor: pointer; background: var(--accent); color: #fff;
     }
     .btn:hover { background: var(--accent-hover); }
-    .btn.stop { background: var(--red); }
+    .btn.stop { background: #dc2626; }
     .btn-ghost {
       width: 100%; margin-top: 8px; border: 1px solid var(--border); background: transparent;
       color: var(--muted); border-radius: 8px; padding: 8px 12px; font-size: 13px; cursor: pointer;
@@ -57,20 +70,25 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
     .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
     .kpi .k-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .kpi .k-val { font-size: 20px; font-weight: 600; }
-    .green { color: #22c55e; } .red { color: #ef4444; }
+    .green { color: var(--green); } .red { color: var(--red); } .amber { color: var(--amber); }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--border); }
     td { padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    tbody tr:hover { background: var(--row-hover); }
     .num { text-align: right; }
     .status-line { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
     .log-box { max-height: 220px; overflow-y: auto; font-size: 12px; color: var(--muted); }
-    .log-row { padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+    .log-row { padding: 5px 0; border-bottom: 1px solid var(--border); }
+    .divider { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px; margin-bottom: 12px; }
   </style>
 </head>
 <body>
   <header>
     <strong style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;">SteadyEdge</strong>
-    <span class="mono" style="font-size:12px;color:var(--muted);" id="connText">Ready</span>
+    <div class="hdr-right">
+      <span class="mono" style="font-size:12px;color:var(--muted);" id="connText">Ready</span>
+      <button id="themeBtn" class="theme-btn" type="button">Light Mode</button>
+    </div>
   </header>
 
   <main class="wrap">
@@ -81,16 +99,24 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         <button id="modeLive" class="active" type="button">Live Trade</button>
       </div>
 
+      <div class="field" style="margin-bottom:6px;">
+        <label>Main Trade Strategy</label>
+      </div>
+      <div class="seg">
+        <button id="stratHybrid" class="active-primary" type="button">Differs + Accu</button>
+        <button id="stratDiffer" type="button">Differs Only</button>
+      </div>
+
       <div id="liveFields">
         <div class="seg">
-          <button id="envDemo" class="active" type="button">Demo Account</button>
+          <button id="envDemo" class="active-primary" type="button">Demo Account</button>
           <button id="envReal" type="button">Real Account</button>
         </div>
         <div class="seg">
           <button id="authPat" class="active" type="button">PAT (OTP)</button>
           <button id="authToken" type="button">API Token</button>
         </div>
-        <div id="patAcctFields">
+        <div id="patAcctFields" class="row2">
           <div class="field">
             <label for="demoAccountId">Demo Account ID</label>
             <input id="demoAccountId" type="text" value="" placeholder="DOT93151656" />
@@ -110,26 +136,46 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         </div>
       </div>
 
-      <div class="field">
-        <label for="stake">Base Stake (USD, min 0.35)</label>
-        <input id="stake" type="number" step="0.05" min="0.35" value="1" />
+      <div class="row2">
+        <div class="field">
+          <label for="stake">Base Stake (USD)</label>
+          <input id="stake" type="number" step="0.05" min="0.35" value="1" />
+        </div>
+        <div class="field">
+          <label for="tp">Take Profit (USD)</label>
+          <input id="tp" type="number" step="0.5" min="0.5" value="10" />
+        </div>
+        <div class="field">
+          <label for="sl">Stop Loss (USD)</label>
+          <input id="sl" type="number" step="0.5" min="0.35" value="15" />
+        </div>
+        <div class="field">
+          <label for="tpCooldown">Wait After TP (min)</label>
+          <input id="tpCooldown" type="number" step="1" min="0" max="1440" value="38" />
+        </div>
       </div>
-      <div class="field">
-        <label for="tp">Take Profit (USD)</label>
-        <input id="tp" type="number" step="0.5" min="0.5" value="10" />
-      </div>
-      <div class="field">
-        <label for="sl">Stop Loss (USD)</label>
-        <input id="sl" type="number" step="0.5" min="0.35" value="15" />
-      </div>
-      <div class="field">
-        <label for="tpCooldown">Wait After TP (min, 0 = stop)</label>
-        <input id="tpCooldown" type="number" step="1" min="0" max="1440" value="38" />
+
+      <div class="divider">
+        <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Recovery · Vol 25 Dual Range/Ends</div>
+        <div class="row3">
+          <div class="field" style="margin-bottom:0;">
+            <label for="recDuration">Dur (min)</label>
+            <input id="recDuration" type="number" step="1" min="1" max="60" value="2" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="recHighBarrier">High (+)</label>
+            <input id="recHighBarrier" type="text" value="+1.251" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="recLowBarrier">Low (-)</label>
+            <input id="recLowBarrier" type="text" value="-1.250" />
+          </div>
+        </div>
       </div>
 
       <button id="startBtn" class="btn" type="button">Start Engine</button>
       <button id="resetBtn" class="btn-ghost" type="button">Reset Session</button>
-      <div class="status-line" id="reasonText">Differs · Accumulator Hybrid · Stake increases to recover loss only</div>
+      <div class="status-line" id="reasonText">Main: Differs + Accu · Loss Recovery: Vol 25 Dual Range/Ends (stake scales to recover loss only)</div>
     </section>
 
     <section style="display:flex;flex-direction:column;gap:16px;">
@@ -140,8 +186,21 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         <div class="kpi"><div class="k-label">Recovery Pool</div><div class="k-val mono" id="kStep">Base ($1.00)</div></div>
       </div>
 
+      <div class="panel" id="recPanel" style="display:none;border-color:var(--amber);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <h3 style="font-size:15px;">Vol 25 Dual Recovery Monitor (R_25)</h3>
+          <span class="mono amber" style="font-size:12px;font-weight:600;" id="recWaitText">Active</span>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Leg / Market</th><th class="num">Spot / Stake</th><th class="num">Low Barrier</th><th class="num">High Barrier</th><th>Live Status</th></tr>
+          </thead>
+          <tbody id="recBody"></tbody>
+        </table>
+      </div>
+
       <div class="panel">
-        <h3 style="font-size:15px;margin-bottom:10px;">Live Signal Matrix (Differs · Accumulator)</h3>
+        <h3 style="font-size:15px;margin-bottom:10px;" id="matrixTitle">Live Signal Matrix (Differs + Accumulator)</h3>
         <table>
           <thead>
             <tr><th>Index</th><th class="num">Price</th><th class="num">ATR / Calm</th><th class="num">Edge Score</th><th>Strategy / Signal</th></tr>
@@ -189,6 +248,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let mode = 'live';
       let accountEnv = 'demo';
       let authMethod = 'pat';
+      let mainStrategy = 'differ_accu';
+      let theme = (function () {
+        try { return localStorage.getItem('steadyedge_theme') === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
+      })();
       let running = false;
       let tpCooldownTimer = null;
       let tpCooldownTick = null;
@@ -204,14 +267,37 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       const buffers = {};
       MARKETS.forEach((m) => { buffers[m.symbol] = { def: m, prices: [], digits: [], sim: m.seed }; });
 
+      let activeRecoveryPair = null;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
-        step: 0, cooldownUntil: 0, busy: false, lastMsg: 0, lastPing: 0, avoidSymbol: null
+        step: 0, recRounds: 0, cooldownUntil: 0, busy: false, lastMsg: 0, lastPing: 0, avoidSymbol: null
       };
 
       const el = (id) => document.getElementById(id);
       const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
       const cleanAscii = (s) => String(s || '').replace(/[^\\x21-\\x7E]/g, '').trim();
+
+      function applyTheme() {
+        document.documentElement.classList.toggle('light', theme === 'light');
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+        el('themeBtn').textContent = theme === 'dark' ? 'Light Mode' : 'Dark Mode';
+        try { localStorage.setItem('steadyedge_theme', theme); } catch (e) {}
+      }
+      el('themeBtn').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; applyTheme(); };
+      applyTheme();
+
+      function parseBarriers() {
+        const rawHi = parseFloat(String(el('recHighBarrier').value || '1.251').replace(/[^\\d.-]/g, ''));
+        const rawLo = parseFloat(String(el('recLowBarrier').value || '-1.250').replace(/[^\\d.-]/g, ''));
+        const hiMag = Number.isFinite(rawHi) && Math.abs(rawHi) > 0 ? Math.abs(rawHi) : 1.251;
+        const loMag = Number.isFinite(rawLo) && Math.abs(rawLo) > 0 ? Math.abs(rawLo) : 1.250;
+        return { highOffset: hiMag, lowOffset: -loMag, highStr: '+' + hiMag.toFixed(3), lowStr: '-' + loMag.toFixed(3) };
+      }
+
+      function getRecDurationMin() {
+        const d = parseInt(el('recDuration').value, 10);
+        return Number.isFinite(d) && d >= 1 ? Math.min(60, d) : 2;
+      }
 
       function log(msg) {
         const box = el('logBox');
@@ -231,18 +317,28 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         el('modePaper').classList.toggle('active', mode === 'paper');
         el('modeLive').classList.toggle('active', mode === 'live');
         el('liveFields').style.display = mode === 'live' ? 'block' : 'none';
-        el('envDemo').classList.toggle('active', accountEnv === 'demo');
-        el('envReal').classList.toggle('active', accountEnv === 'real');
+        el('stratHybrid').classList.toggle('active-primary', mainStrategy === 'differ_accu');
+        el('stratDiffer').classList.toggle('active-primary', mainStrategy === 'differ_only');
+        el('envDemo').classList.toggle('active-primary', accountEnv === 'demo');
+        el('envReal').classList.toggle('active-primary', accountEnv === 'real');
         el('authPat').classList.toggle('active', authMethod === 'pat');
         el('authToken').classList.toggle('active', authMethod === 'token');
-        el('patAcctFields').style.display = authMethod === 'pat' ? 'block' : 'none';
+        el('patAcctFields').style.display = authMethod === 'pat' ? 'grid' : 'none';
         el('tokenLabel').textContent = authMethod === 'pat'
           ? 'Personal Access Token (PAT)'
           : (accountEnv === 'real' ? 'Real Deriv API Token' : 'Demo Deriv API Token');
+        el('matrixTitle').textContent = mainStrategy === 'differ_only'
+          ? 'Live Signal Matrix (Differs Only)'
+          : 'Live Signal Matrix (Differs + Accumulator)';
+        el('reasonText').textContent =
+          'Main: ' + (mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator') +
+          ' · Loss Recovery: Vol 25 Dual Range/Ends (stake scales to recover loss only)';
       }
 
       el('modePaper').onclick = () => { if (!running) { mode = 'paper'; syncUiControls(); } };
       el('modeLive').onclick = () => { if (!running) { mode = 'live'; syncUiControls(); } };
+      el('stratHybrid').onclick = () => { mainStrategy = 'differ_accu'; syncUiControls(); };
+      el('stratDiffer').onclick = () => { mainStrategy = 'differ_only'; syncUiControls(); };
       el('envDemo').onclick = () => { if (!running) { accountEnv = 'demo'; syncUiControls(); } };
       el('envReal').onclick = () => { if (!running) { accountEnv = 'real'; syncUiControls(); } };
       el('authPat').onclick = () => {
@@ -268,6 +364,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const s = quote.toFixed(b.def.pip);
         b.digits.push(parseInt(s[s.length - 1], 10) || 0);
         if (b.prices.length > 100) { b.prices.shift(); b.digits.shift(); }
+        if (activeRecoveryPair && sym === 'R_25') {
+          activeRecoveryPair.spot = quote;
+          if (quote >= activeRecoveryPair.highLevel || quote <= activeRecoveryPair.lowLevel) {
+            activeRecoveryPair.touchedOutside = true;
+          }
+        }
         waiters.slice().forEach((fn) => fn(sym, quote));
       }
 
@@ -298,11 +400,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const rec20 = digs.slice(-20);
 
         const setups = [];
-        const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
-        const remainingRisk = r2(sl + state.pnl);
+        const allowAccu = mainStrategy !== 'differ_only';
         const inRecovery = state.lossPool > 0;
 
-        if (atr <= 0.84 && calm >= 64 && recentMaxJump <= avgDelta * 1.65) {
+        if (allowAccu && atr <= 0.84 && calm >= 64 && recentMaxJump <= avgDelta * 1.65) {
           const growthRate = inRecovery ? 0.03 : 0.02;
           const targetTicks = 3;
           const accuYield = Math.pow(1 + growthRate, targetTicks) - 1;
@@ -383,6 +484,45 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         };
       }
 
+      function renderRecoveryMonitor() {
+        const panel = el('recPanel');
+        if (state.lossPool <= 0 && !activeRecoveryPair) {
+          panel.style.display = 'none';
+          return;
+        }
+        panel.style.display = 'block';
+        if (!activeRecoveryPair) {
+          el('recWaitText').textContent = 'Target: $' + state.lossPool.toFixed(2);
+          el('recBody').innerHTML = '<tr><td colspan="5" style="color:var(--muted);">Preparing Vol 25 Dual Range/Ends recovery pair to clear $' + state.lossPool.toFixed(2) + ' loss...</td></tr>';
+          return;
+        }
+        const remSec = Math.max(0, Math.ceil((activeRecoveryPair.endTime - Date.now()) / 1000));
+        const remTxt = Math.floor(remSec / 60) + 'm ' + String(remSec % 60).padStart(2, '0') + 's left';
+        el('recWaitText').textContent = remTxt;
+        el('recBody').innerHTML =
+          '<tr>' +
+            '<td><strong>Vol 25 (R_25)</strong> · Spot / Entry</td>' +
+            '<td class="num mono">' + activeRecoveryPair.spot.toFixed(3) + ' / ' + activeRecoveryPair.entrySpot.toFixed(3) + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.lowLevel.toFixed(3) + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.highLevel.toFixed(3) + '</td>' +
+            '<td class="mono">' + remTxt + '</td>' +
+          '</tr>' +
+          '<tr>' +
+            '<td>Leg 1 · Stays Between (RANGE)</td>' +
+            '<td class="num mono">$' + activeRecoveryPair.stakeRange.toFixed(2) + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.lowStr + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.highStr + '</td>' +
+            '<td class="mono">' + activeRecoveryPair.rangeText + '</td>' +
+          '</tr>' +
+          '<tr>' +
+            '<td>Leg 2 · Ends Outside (EXPIRYMISS)</td>' +
+            '<td class="num mono">$' + activeRecoveryPair.stakeMiss.toFixed(2) + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.lowStr + '</td>' +
+            '<td class="num mono">' + activeRecoveryPair.highStr + '</td>' +
+            '<td class="mono">' + activeRecoveryPair.missText + '</td>' +
+          '</tr>';
+      }
+
       function evaluateAll() {
         const rows = MARKETS.map(evaluateMarket).sort((a, b) => {
           const aReady = a.contract ? 1 : 0;
@@ -397,6 +537,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           '</td><td class="num mono">' + r.score +
           '</td><td>' + r.target + '</td></tr>'
         ).join('');
+        renderRecoveryMonitor();
         return rows;
       }
 
@@ -409,9 +550,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
         el('kTargets').textContent = '+$' + tp.toFixed(0) + ' / -$' + sl.toFixed(0);
         const baseStake = Math.max(0.35, parseFloat(el('stake').value) || 1);
-        el('kStep').textContent = state.lossPool > 0
-          ? 'Recover $' + state.lossPool.toFixed(2) + ' (S' + state.step + ')'
+        const stepEl = el('kStep');
+        stepEl.textContent = state.lossPool > 0
+          ? 'Rec $' + state.lossPool.toFixed(2) + ' (S' + state.step + ')'
           : 'Base ($' + baseStake.toFixed(2) + ')';
+        stepEl.className = 'k-val mono ' + (state.lossPool > 0 ? 'amber' : '');
+        renderRecoveryMonitor();
       }
       el('tp').addEventListener('input', renderKpis);
       el('sl').addEventListener('input', renderKpis);
@@ -427,7 +571,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           '<td>' + row.target + '</td>' +
           '<td class="num mono">$' + row.stake.toFixed(2) + '</td>' +
           '<td class="num mono ' + (row.profit >= 0 ? 'green' : 'red') + '">' + (row.profit >= 0 ? '+$' : '-$') + Math.abs(row.profit).toFixed(2) + '</td>' +
-          '<td class="mono">' + (row.step === 0 ? 'Base' : 'Rec ' + row.step) + '</td>';
+          '<td class="mono">' + (row.step === 0 ? 'Main' : 'Recovery S' + row.step) + '</td>';
         body.prepend(tr);
       }
 
@@ -435,7 +579,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         return new Promise((resolve, reject) => {
           if (!ws || ws.readyState !== 1) return reject(new Error('Socket closed'));
           const id = ++reqCounter;
-          const timer = setTimeout(() => { pending.delete(id); reject(new Error('Timeout')); }, 10000);
+          const timer = setTimeout(() => { pending.delete(id); reject(new Error('Timeout')); }, 12000);
           pending.set(id, { resolve, reject, timer });
           ws.send(JSON.stringify(Object.assign({}, payload, { req_id: id })));
         });
@@ -444,7 +588,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       function openWs(url) {
         return new Promise((resolve, reject) => {
           const s = new WebSocket(url);
-          const t = setTimeout(() => { try { s.close(); } catch {} reject(new Error('WS timeout')); }, 6000);
+          const t = setTimeout(() => { try { s.close(); } catch {} reject(new Error('WS timeout')); }, 7000);
           s.onopen = () => { clearTimeout(t); ws = s; state.lastMsg = Date.now(); state.lastPing = Date.now(); resolve(); };
           s.onerror = () => { clearTimeout(t); reject(new Error('WS error')); };
           s.onmessage = (e) => {
@@ -487,14 +631,57 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         });
       }
 
-      function calcStake(baseStake, lossPool, yieldRate, remainingRisk) {
-        if (remainingRisk < 0.35) return 0;
-        let targetStake = baseStake;
-        if (lossPool > 0 && yieldRate > 0) {
-          const needed = Math.ceil((lossPool / yieldRate) * 100) / 100;
-          targetStake = Math.max(baseStake, needed);
+      function calcDualRecoveryStakes(lossPool, multRange, multMiss, remainingRisk) {
+        if (remainingRisk < 0.70) {
+          return { ok: false, reason: 'Remaining Stop Loss risk below $0.70 minimum dual recovery pair' };
         }
-        return r2(Math.min(targetStake, remainingRisk));
+        if (!(multRange > 1.01 && multMiss > 1.01)) {
+          return { ok: false, reason: 'Payout multipliers too low (RANGE ' + multRange.toFixed(2) + 'x, MISS ' + multMiss.toFixed(2) + 'x)' };
+        }
+        const invSum = (1 / multRange) + (1 / multMiss);
+        if (!(invSum > 0 && invSum < 0.99)) {
+          return { ok: false, reason: 'Payouts too low to cover opposite leg (RANGE ' + multRange.toFixed(2) + 'x, MISS ' + multMiss.toFixed(2) + 'x)' };
+        }
+
+        const maxPair = r2(remainingRisk);
+        const pairNetYield = (1 / invSum) - 1;
+        const wRange = (1 / multRange) / invSum;
+        const wMiss = (1 / multMiss) / invSum;
+
+        const minTotalForLegs = Math.max(
+          Math.ceil((0.35 / wRange) * 100) / 100,
+          Math.ceil((0.35 / wMiss) * 100) / 100
+        );
+        const neededForLoss = lossPool > 0 ? Math.ceil((lossPool / pairNetYield) * 100) / 100 : minTotalForLegs;
+        let targetTotal = Math.max(minTotalForLegs, neededForLoss);
+        if (targetTotal > maxPair) targetTotal = maxPair;
+
+        let sRange = Math.max(0.35, Math.floor((targetTotal * wRange) * 100) / 100);
+        let sMiss = Math.max(0.35, Math.floor((targetTotal * wMiss) * 100) / 100);
+
+        if (lossPool > 0) {
+          const targetNet = Math.min(lossPool, r2(maxPair * pairNetYield));
+          for (let guard = 0; guard < 40; guard++) {
+            const total = r2(sRange + sMiss);
+            const netR = r2(sRange * multRange - total);
+            const netM = r2(sMiss * multMiss - total);
+            if (netR >= targetNet && netM >= targetNet) break;
+            if (r2(total + 0.01) > maxPair) break;
+            if (netR <= netM) sRange = r2(sRange + 0.01);
+            else sMiss = r2(sMiss + 0.01);
+          }
+        }
+
+        if (r2(sRange + sMiss) > maxPair) {
+          const scale = maxPair / (sRange + sMiss);
+          sRange = Math.floor(sRange * scale * 100) / 100;
+          sMiss = Math.floor(sMiss * scale * 100) / 100;
+        }
+
+        if (sRange < 0.35 || sMiss < 0.35 || r2(sRange + sMiss) > maxPair) {
+          return { ok: false, reason: 'Remaining Stop Loss risk too small for dual recovery legs ($0.35 min each)' };
+        }
+        return { ok: true, stakeRange: r2(sRange), stakeMiss: r2(sMiss), pairNetYield: pairNetYield };
       }
 
       async function runOneCycle(candidate) {
@@ -504,22 +691,16 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const remainingRisk = r2(sl + state.pnl);
         if (remainingRisk < 0.35 || state.pnl <= -sl) {
           log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Engine stopped.');
-          stopSession();
+          stopSession(0);
           return;
         }
 
         state.busy = true;
         try {
-          let stake = r2(Math.min(baseStake, remainingRisk));
+          const stake = r2(Math.min(baseStake, remainingRisk));
           let profit = 0;
 
           if (mode === 'paper') {
-            stake = calcStake(baseStake, state.lossPool, candidate.paperYield, remainingRisk);
-            if (stake < 0.35) {
-              log('Stop Loss limit reached. Engine stopped.');
-              stopSession();
-              return;
-            }
             if (candidate.contract === 'ACCU') {
               let prevSpot = candidate.price;
               const ticks = await waitTicks(candidate.def.symbol, candidate.ticks);
@@ -534,7 +715,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               const ticks = await waitTicks(candidate.def.symbol, 1);
               const digit = parseInt(ticks[0].toFixed(candidate.def.pip).slice(-1), 10);
               const targetDigit = Number(candidate.barrier);
-              const win = candidate.contract === 'DIGITMATCH' ? digit === targetDigit : digit !== targetDigit;
+              const win = digit !== targetDigit;
               profit = win ? r2(stake * candidate.paperYield) : -stake;
             }
           } else {
@@ -571,36 +752,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               }
             };
 
-            const probeStake = r2(Math.min(baseStake, remainingRisk));
-            let prop = await fetchProposal(probeStake);
-            if (!prop || !prop.proposal || !prop.proposal.id) {
-              throw new Error('Proposal unavailable');
-            }
-
-            if (candidate.contract !== 'ACCU') {
-              if (Number(prop.proposal.payout || 0) <= probeStake) {
-                throw new Error('Proposal missing positive return');
-              }
-              if (state.lossPool > 0) {
-                const probeCost = Number(prop.proposal.ask_price || probeStake);
-                const liveYield = probeCost > 0 ? (Number(prop.proposal.payout) - probeCost) / probeCost : 0;
-                if (liveYield <= 0) throw new Error('Proposal missing positive return');
-                stake = calcStake(baseStake, state.lossPool, liveYield, remainingRisk);
-                if (Math.abs(stake - probeStake) >= 0.01) {
-                  prop = await fetchProposal(stake);
-                  if (!prop || !prop.proposal || !prop.proposal.id || Number(prop.proposal.payout || 0) <= stake) {
-                    throw new Error('Recovery proposal missing positive return');
-                  }
-                }
-              }
-            } else if (state.lossPool > 0) {
-              stake = calcStake(baseStake, state.lossPool, candidate.paperYield, remainingRisk);
-              if (Math.abs(stake - probeStake) >= 0.01) {
-                prop = await fetchProposal(stake);
-                if (!prop || !prop.proposal || !prop.proposal.id) {
-                  throw new Error('Recovery ACCU proposal unavailable');
-                }
-              }
+            const prop = await fetchProposal(stake);
+            if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Proposal unavailable');
+            if (candidate.contract !== 'ACCU' && Number(prop.proposal.payout || 0) <= stake) {
+              throw new Error('Proposal missing positive return');
             }
 
             const buy = await sendRpc({ buy: prop.proposal.id, price: stake });
@@ -656,10 +811,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           } else {
             state.avoidSymbol = candidate.def.symbol;
             state.lossPool = r2(state.lossPool + Math.abs(profit));
-            state.step += 1;
-            const waitMs = state.step === 1 ? 10000 : 15000;
-            state.cooldownUntil = Date.now() + waitMs;
-            log('LOSS ' + candidate.def.label + ' -$' + Math.abs(profit).toFixed(2) + ' -> Recovery pool $' + state.lossPool.toFixed(2) + ' in ' + (waitMs / 1000) + 's');
+            state.step = Math.max(1, state.step + 1);
+            state.cooldownUntil = Date.now() + 3000;
+            log('LOSS ' + candidate.def.label + ' -$' + Math.abs(profit).toFixed(2) + ' -> Entering Vol 25 Dual Recovery (pool $' + state.lossPool.toFixed(2) + ') in 3s');
           }
           renderKpis();
 
@@ -681,6 +835,250 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           state.cooldownUntil = Date.now() + 4000;
         } finally {
           state.busy = false;
+        }
+      }
+
+      function waitRecoveryEnd(endTime) {
+        return new Promise((resolve, reject) => {
+          const chk = setInterval(() => {
+            if (!running) { clearInterval(chk); return reject(new Error('Stopped')); }
+            if (Date.now() >= endTime) {
+              clearInterval(chk);
+              const p = buffers['R_25'].prices;
+              resolve(p[p.length - 1] || 0);
+            }
+          }, 250);
+        });
+      }
+
+      function waitRecoverySettlement(cid, labelKey, timeoutMs) {
+        return new Promise((resolve, reject) => {
+          const activeWs = ws;
+          if (!activeWs || activeWs.readyState !== 1) return reject(new Error('Socket closed'));
+          let done = false;
+          const cleanup = () => {
+            clearTimeout(t);
+            clearInterval(sp);
+            activeWs.removeEventListener('message', handler);
+          };
+          const t = setTimeout(() => { if (!done) { done = true; cleanup(); reject(new Error(labelKey + ' settlement timeout')); } }, timeoutMs);
+          const sp = setInterval(() => { if (!running && !done) { done = true; cleanup(); reject(new Error('Stopped')); } }, 350);
+          const handler = (ev) => {
+            if (!running) return;
+            let d; try { d = JSON.parse(ev.data); } catch { return; }
+            const poc = d.proposal_open_contract;
+            if (!poc || Number(poc.contract_id) !== Number(cid)) return;
+            if (activeRecoveryPair) {
+              const pVal = Number(poc.profit);
+              if (Number.isFinite(pVal)) {
+                const txt = (pVal >= 0 ? '+$' : '-$') + Math.abs(pVal).toFixed(2);
+                if (labelKey === 'RANGE') activeRecoveryPair.rangeText = 'Live P/L ' + txt;
+                else activeRecoveryPair.missText = 'Live P/L ' + txt;
+              }
+            }
+            if (poc.is_sold === 1 || poc.is_sold === true || (poc.status && poc.status !== 'open')) {
+              if (!done) { done = true; cleanup(); resolve(poc); }
+            }
+          };
+          activeWs.addEventListener('message', handler);
+          activeWs.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, subscribe: 1 }));
+        });
+      }
+
+      async function runDualRecoveryCycle() {
+        const r25 = buffers['R_25'];
+        const currentSpot = r25.prices[r25.prices.length - 1] || 0;
+        if (!(currentSpot > 0)) return;
+
+        const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
+        const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
+        const remainingRisk = r2(sl + state.pnl);
+        if (remainingRisk < 0.70 || state.pnl <= -sl) {
+          log('Stop Loss limit reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Engine stopped.');
+          stopSession(0);
+          return;
+        }
+
+        const durMin = getRecDurationMin();
+        const bar = parseBarriers();
+        const roundNum = state.recRounds + 1;
+        const stepUsed = Math.max(1, state.step);
+
+        state.busy = true;
+        try {
+          let profitRange = 0;
+          let profitMiss = 0;
+          let usedStakeRange = 0;
+          let usedStakeMiss = 0;
+
+          if (mode === 'paper') {
+            const sizing = calcDualRecoveryStakes(state.lossPool, 3.0, 2.4, remainingRisk);
+            if (!sizing.ok) {
+              log(sizing.reason + '. Engine stopped.');
+              stopSession(0);
+              return;
+            }
+            usedStakeRange = sizing.stakeRange;
+            usedStakeMiss = sizing.stakeMiss;
+
+            const entrySpot = currentSpot;
+            const highLevel = Number((entrySpot + bar.highOffset).toFixed(r25.def.pip));
+            const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
+            const endTime = Date.now() + durMin * 60 * 1000;
+            activeRecoveryPair = {
+              status: 'OPEN', spot: entrySpot, entrySpot: entrySpot, highLevel: highLevel, lowLevel: lowLevel,
+              highStr: bar.highStr, lowStr: bar.lowStr, stakeRange: usedStakeRange, stakeMiss: usedStakeMiss,
+              endTime: endTime, touchedOutside: false, rangeText: 'Inside barrier', missText: 'Ends outside check'
+            };
+            renderKpis();
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] [PAPER] Opened R_25 RANGE ($' + usedStakeRange.toFixed(2) + ') + EXPIRYMISS ($' + usedStakeMiss.toFixed(2) + ') @ ' + entrySpot.toFixed(r25.def.pip));
+
+            const exitSpot = await waitRecoveryEnd(endTime);
+            const rangeWon = !activeRecoveryPair.touchedOutside && exitSpot < highLevel && exitSpot > lowLevel;
+            const missWon = exitSpot > highLevel || exitSpot < lowLevel;
+            profitRange = rangeWon ? r2(usedStakeRange * 2.0) : -usedStakeRange;
+            profitMiss = missWon ? r2(usedStakeMiss * 1.4) : -usedStakeMiss;
+          } else {
+            const symKey = isPat ? 'underlying_symbol' : 'symbol';
+            const altKey = isPat ? 'symbol' : 'underlying_symbol';
+            const makePayload = (key, contractType, amt) => {
+              const p = {
+                proposal: 1, amount: amt, basis: 'stake', contract_type: contractType,
+                currency: state.currency, duration: durMin, duration_unit: 'm',
+                barrier: bar.highStr, barrier2: bar.lowStr
+              };
+              p[key] = 'R_25';
+              return p;
+            };
+            const fetchProposal = async (contractType, amt) => {
+              try {
+                return await sendRpc(makePayload(symKey, contractType, amt));
+              } catch (propErr) {
+                const pm = String((propErr && propErr.message) || '').toLowerCase();
+                if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+                  return await sendRpc(makePayload(altKey, contractType, amt));
+                }
+                throw propErr;
+              }
+            };
+
+            const probeStake = r2(Math.max(0.35, Math.min(1, Math.floor((remainingRisk / 2) * 100) / 100)));
+            let [propRange, propMiss] = await Promise.all([
+              fetchProposal('RANGE', probeStake),
+              fetchProposal('EXPIRYMISS', probeStake)
+            ]);
+            if (!propRange || !propRange.proposal || !propRange.proposal.id) throw new Error('Vol 25 RANGE proposal unavailable');
+            if (!propMiss || !propMiss.proposal || !propMiss.proposal.id) throw new Error('Vol 25 EXPIRYMISS proposal unavailable');
+
+            const probeAskRange = Number(propRange.proposal.ask_price || probeStake);
+            const probeAskMiss = Number(propMiss.proposal.ask_price || probeStake);
+            const multRange = probeAskRange > 0 ? Number(propRange.proposal.payout || 0) / probeAskRange : 0;
+            const multMiss = probeAskMiss > 0 ? Number(propMiss.proposal.payout || 0) / probeAskMiss : 0;
+
+            const sizing = calcDualRecoveryStakes(state.lossPool, multRange, multMiss, remainingRisk);
+            if (!sizing.ok) throw new Error(sizing.reason);
+            usedStakeRange = sizing.stakeRange;
+            usedStakeMiss = sizing.stakeMiss;
+
+            if (Math.abs(usedStakeRange - probeStake) >= 0.01 || Math.abs(usedStakeMiss - probeStake) >= 0.01) {
+              [propRange, propMiss] = await Promise.all([
+                fetchProposal('RANGE', usedStakeRange),
+                fetchProposal('EXPIRYMISS', usedStakeMiss)
+              ]);
+              if (!propRange || !propRange.proposal || !propRange.proposal.id) throw new Error('Recovery RANGE proposal unavailable');
+              if (!propMiss || !propMiss.proposal || !propMiss.proposal.id) throw new Error('Recovery EXPIRYMISS proposal unavailable');
+            }
+
+            const [buyRangeRes, buyMissRes] = await Promise.allSettled([
+              sendRpc({ buy: propRange.proposal.id, price: usedStakeRange }),
+              sendRpc({ buy: propMiss.proposal.id, price: usedStakeMiss })
+            ]);
+            const rangeOk = buyRangeRes.status === 'fulfilled' && buyRangeRes.value && buyRangeRes.value.buy;
+            const missOk = buyMissRes.status === 'fulfilled' && buyMissRes.value && buyMissRes.value.buy;
+            if (!rangeOk && !missOk) throw new Error('Both recovery leg buys failed');
+
+            if (rangeOk) usedStakeRange = r2(Number(buyRangeRes.value.buy.buy_price || usedStakeRange));
+            if (missOk) usedStakeMiss = r2(Number(buyMissRes.value.buy.buy_price || usedStakeMiss));
+
+            const entrySpot = r25.prices[r25.prices.length - 1] || currentSpot;
+            const highLevel = Number((entrySpot + bar.highOffset).toFixed(r25.def.pip));
+            const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
+            const endTime = Date.now() + durMin * 60 * 1000;
+            activeRecoveryPair = {
+              status: 'OPEN', spot: entrySpot, entrySpot: entrySpot, highLevel: highLevel, lowLevel: lowLevel,
+              highStr: bar.highStr, lowStr: bar.lowStr, stakeRange: rangeOk ? usedStakeRange : 0, stakeMiss: missOk ? usedStakeMiss : 0,
+              endTime: endTime, touchedOutside: false,
+              rangeText: rangeOk ? 'Opened #' + buyRangeRes.value.buy.contract_id : 'Buy failed',
+              missText: missOk ? 'Opened #' + buyMissRes.value.buy.contract_id : 'Buy failed'
+            };
+            renderKpis();
+
+            const timeoutMs = Math.max(60000, durMin * 60 * 1000 + 45000);
+            const settlePromises = [];
+            if (rangeOk) settlePromises.push(waitRecoverySettlement(buyRangeRes.value.buy.contract_id, 'RANGE', timeoutMs));
+            else usedStakeRange = 0;
+            if (missOk) settlePromises.push(waitRecoverySettlement(buyMissRes.value.buy.contract_id, 'EXPIRYMISS', timeoutMs));
+            else usedStakeMiss = 0;
+
+            const settledList = await Promise.all(settlePromises);
+            let idx = 0;
+            if (rangeOk) profitRange = r2(Number(settledList[idx++].profit));
+            if (missOk) profitMiss = r2(Number(settledList[idx++].profit));
+          }
+
+          activeRecoveryPair = null;
+          if (!running) return;
+
+          state.recRounds = roundNum;
+          const totalStake = r2(usedStakeRange + usedStakeMiss);
+          const pairProfit = r2(profitRange + profitMiss);
+          state.pnl = r2(state.pnl + pairProfit);
+          state.balance = r2(state.balance + pairProfit);
+
+          if (usedStakeRange > 0) addLedger({ label: 'Vol 25', target: 'Rec RANGE', stake: usedStakeRange, profit: profitRange, step: stepUsed });
+          if (usedStakeMiss > 0) addLedger({ label: 'Vol 25', target: 'Rec EXPIRYMISS', stake: usedStakeMiss, profit: profitMiss, step: stepUsed });
+          addLedger({ label: 'Vol 25 Pair', target: 'Recovery Net (' + durMin + 'm)', stake: totalStake, profit: pairProfit, step: stepUsed });
+
+          if (pairProfit >= 0) {
+            state.lossPool = Math.max(0, r2(state.lossPool - pairProfit));
+            if (state.lossPool === 0) {
+              state.step = 0;
+              log('Recovery #' + roundNum + ' WIN (+$' + pairProfit.toFixed(2) + ') -> Loss cleared! Returning to Main Strategy.');
+            } else {
+              log('Recovery #' + roundNum + ' PARTIAL (+$' + pairProfit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2));
+            }
+          } else {
+            state.lossPool = r2(state.lossPool + Math.abs(pairProfit));
+            state.step = stepUsed + 1;
+            log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(pairProfit).toFixed(2) + ') -> Pool increased to $' + state.lossPool.toFixed(2));
+          }
+
+          state.cooldownUntil = Date.now() + 3000;
+          renderKpis();
+
+          if (state.pnl >= tp) {
+            const waitMins = Math.max(0, Math.min(1440, Math.round(Number(el('tpCooldown').value) || 0)));
+            if (waitMins > 0) {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + waitMins + ' min before next round.');
+              stopSession(waitMins);
+            } else {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Engine stopped.');
+              stopSession(0);
+            }
+          } else if (state.pnl <= -sl) {
+            log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + ' / -$' + sl.toFixed(2) + '). Engine stopped.');
+            stopSession(0);
+          }
+        } catch (err) {
+          activeRecoveryPair = null;
+          if (running) {
+            log('Recovery cycle skipped: ' + err.message);
+            state.cooldownUntil = Date.now() + 4000;
+          }
+        } finally {
+          activeRecoveryPair = null;
+          state.busy = false;
+          renderKpis();
         }
       }
 
@@ -748,7 +1146,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             if (!running || !ws) return;
             MARKETS.forEach((m) => ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
             el('connText').textContent = 'Live · ' + envTag;
-            log(envTag + ' session connected. Warming 30 ticks for Differs / Accumulator...');
+            log(envTag + ' session connected. Streaming Volatility Indices...');
             renderKpis();
           } else {
             try {
@@ -796,6 +1194,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         }
 
         running = true;
+        activeRecoveryPair = null;
         el('startBtn').textContent = 'Stop Engine';
         el('startBtn').classList.add('stop');
 
@@ -816,8 +1215,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           const rows = evaluateAll();
           const transportReady = mode === 'paper' || (ws && ws.readyState === 1);
           if (transportReady && !state.busy && now >= state.cooldownUntil) {
-            const pick = rows.find((r) => r.contract && r.def.symbol !== state.avoidSymbol) || rows.find((r) => r.contract);
-            if (pick) void runOneCycle(pick);
+            if (state.lossPool > 0) {
+              if (buffers['R_25'].prices.length > 0) void runDualRecoveryCycle();
+            } else {
+              const pick = rows.find((r) => r.contract && r.def.symbol !== state.avoidSymbol) || rows.find((r) => r.contract);
+              if (pick) void runOneCycle(pick);
+            }
           }
         };
 
@@ -828,6 +1231,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         clearTpCooldown();
         running = false;
         connecting = false;
+        activeRecoveryPair = null;
         if (worker) { worker.postMessage('stop'); worker.terminate(); worker = null; }
         clearTransport();
         while (waiters.length) waiters.pop();
@@ -846,7 +1250,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           tpCooldownTick = setInterval(updateWaitLabel, 1000);
           tpCooldownTimer = setTimeout(() => {
             clearTpCooldown();
-            state.pnl = 0; state.lossPool = 0; state.step = 0;
+            state.pnl = 0; state.lossPool = 0; state.step = 0; state.recRounds = 0;
             state.avoidSymbol = null; state.cooldownUntil = 0;
             if (mode === 'paper') state.balance = 1000;
             renderKpis();
@@ -857,6 +1261,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           el('startBtn').textContent = 'Start Engine';
           el('startBtn').classList.remove('stop');
           el('connText').textContent = 'Stopped';
+          renderKpis();
         }
       }
 
@@ -866,7 +1271,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       };
       el('resetBtn').onclick = () => {
         if (running || tpCooldownTimer) stopSession(0);
-        state.pnl = 0; state.lossPool = 0; state.step = 0;
+        state.pnl = 0; state.lossPool = 0; state.step = 0; state.recRounds = 0;
+        activeRecoveryPair = null;
         state.avoidSymbol = null; state.cooldownUntil = 0;
         if (mode === 'paper') state.balance = 1000;
         el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';
