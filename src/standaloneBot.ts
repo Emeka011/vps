@@ -157,7 +157,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       <div class="divider">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-          <span style="font-size:12px;font-weight:600;">Recovery · Vol 25 Ends Between (EXPIRYIN)</span>
+          <span style="font-size:12px;font-weight:600;">Recovery · Vol 25 Ends Between (EXPIRYRANGE)</span>
           <div style="display:flex;align-items:center;gap:6px;">
             <label for="recDuration" style="font-size:11px;color:var(--muted);">Dur (min)</label>
             <input id="recDuration" type="number" step="1" min="2" max="60" value="2" style="width:54px;background:var(--bg);color:var(--text);border:1px solid var(--input-border);border-radius:8px;padding:4px 6px;font-size:12px;text-align:right;font-family:'JetBrains Mono',monospace;" />
@@ -525,7 +525,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             '<td class="mono">' + remTxt + '</td>' +
           '</tr>' +
           '<tr>' +
-            '<td>Ends Between (EXPIRYIN)</td>' +
+            '<td>Ends Between (EXPIRYRANGE)</td>' +
             '<td class="num mono">$' + activeRecoveryTrade.stake.toFixed(2) + ' → $' + activeRecoveryTrade.payout.toFixed(2) + '</td>' +
             '<td class="num mono">' + activeRecoveryTrade.lowLevel.toFixed(3) + ' (' + activeRecoveryTrade.lowStr + ')</td>' +
             '<td class="num mono">' + activeRecoveryTrade.highLevel.toFixed(3) + ' (' + activeRecoveryTrade.highStr + ')</td>' +
@@ -709,7 +709,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
                 return await sendRpc(makePayload(symKey, amt));
               } catch (propErr) {
                 const pm = String((propErr && propErr.message) || '').toLowerCase();
-                if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+                if (pm.includes('symbol') || pm.includes('property') || pm.includes('unexpected') || pm.includes('additional') || pm.includes('required')) {
                   return await sendRpc(makePayload(altKey, amt));
                 }
                 throw propErr;
@@ -877,7 +877,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             clearInterval(sp);
             activeWs.removeEventListener('message', handler);
           };
-          const t = setTimeout(() => { if (!done) { done = true; cleanup(); reject(new Error('EXPIRYIN settlement timeout')); } }, timeoutMs);
+          const t = setTimeout(() => { if (!done) { done = true; cleanup(); reject(new Error('EXPIRYRANGE settlement timeout')); } }, timeoutMs);
           const sp = setInterval(() => { if (!running && !done) { done = true; cleanup(); reject(new Error('Stopped')); } }, 350);
           const handler = (ev) => {
             if (!running) return;
@@ -885,6 +885,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const poc = d.proposal_open_contract;
             if (!poc || Number(poc.contract_id) !== Number(cid)) return;
             if (activeRecoveryTrade) {
+              const es = Number(poc.entry_spot);
+              if (Number.isFinite(es) && es > 0) activeRecoveryTrade.entrySpot = es;
+              const hb = Number(poc.high_barrier);
+              if (Number.isFinite(hb) && hb > 0) activeRecoveryTrade.highLevel = hb;
+              const lb = Number(poc.low_barrier);
+              if (Number.isFinite(lb) && lb > 0) activeRecoveryTrade.lowLevel = lb;
               const pVal = Number(poc.profit);
               if (Number.isFinite(pVal)) {
                 activeRecoveryTrade.statusText = 'Live P/L ' + (pVal >= 0 ? '+$' : '-$') + Math.abs(pVal).toFixed(2);
@@ -952,7 +958,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
-              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYIN',
+              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYRANGE',
               spot: entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
@@ -970,7 +976,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const altKey = isPat ? 'symbol' : 'underlying_symbol';
             const makePayload = (key, amt) => {
               const p = {
-                proposal: 1, amount: amt, basis: 'stake', contract_type: 'EXPIRYIN',
+                proposal: 1, amount: amt, basis: 'stake', contract_type: 'EXPIRYRANGE',
                 currency: state.currency, duration: durMin, duration_unit: 'm',
                 barrier: bar.highStr, barrier2: bar.lowStr
               };
@@ -982,7 +988,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
                 return await sendRpc(makePayload(symKey, amt));
               } catch (propErr) {
                 const pm = String((propErr && propErr.message) || '').toLowerCase();
-                if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+                if (pm.includes('symbol') || pm.includes('property') || pm.includes('unexpected') || pm.includes('additional') || pm.includes('required')) {
                   return await sendRpc(makePayload(altKey, amt));
                 }
                 throw propErr;
@@ -991,13 +997,13 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
             const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
             let prop = await fetchProposal(probeStake);
-            if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Vol 25 Ends Between (EXPIRYIN) proposal unavailable');
+            if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Vol 25 Ends Between (EXPIRYRANGE) proposal unavailable');
 
             const probeAsk = Number(prop.proposal.ask_price || probeStake);
             const probePayout = Number(prop.proposal.payout || 0);
             const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
             if (!(yieldRate > 0.01)) {
-              throw new Error('EXPIRYIN payout too low (' + (yieldRate * 100).toFixed(1) + '%)');
+              throw new Error('EXPIRYRANGE payout too low (' + (yieldRate * 100).toFixed(1) + '%)');
             }
 
             usedStake = calcRecoveryStake(state.lossPool, yieldRate, remainingRisk);
@@ -1005,7 +1011,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
             if (Math.abs(usedStake - probeStake) >= 0.01) {
               prop = await fetchProposal(usedStake);
-              if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Recovery EXPIRYIN proposal unavailable');
+              if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Recovery EXPIRYRANGE proposal unavailable');
 
               const ask2 = Number(prop.proposal.ask_price || usedStake);
               const pay2 = Number(prop.proposal.payout || 0);
@@ -1020,7 +1026,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
                 if (Math.abs(refinedStake - usedStake) >= 0.01) {
                   usedStake = refinedStake;
                   prop = await fetchProposal(usedStake);
-                  if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined EXPIRYIN proposal unavailable');
+                  if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined EXPIRYRANGE proposal unavailable');
                 }
               }
             }
@@ -1032,19 +1038,23 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             }
 
             const pctStr = quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + regime.summary + ' -> R_25 EXPIRYIN $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + regime.summary + ' -> R_25 EXPIRYRANGE $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
 
-            const buyRes = await sendRpc({ buy: prop.proposal.id, price: usedStake });
-            if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error('EXPIRYIN buy failed');
+            const buyRes = await sendRpc({ buy: prop.proposal.id, price: quotedAsk });
+            if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error('EXPIRYRANGE buy failed');
             usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
 
-            const entrySpot = r25.prices[r25.prices.length - 1] || currentSpot;
-            const highLevel = Number((entrySpot + bar.highOffset).toFixed(r25.def.pip));
-            const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
+            const propSpot = Number(prop.proposal.spot);
+            const entrySpot = Number.isFinite(propSpot) && propSpot > 0 ? propSpot : (r25.prices[r25.prices.length - 1] || currentSpot);
+            const det = prop.proposal.contract_details || {};
+            const detHi = Number(det.high_barrier);
+            const detLo = Number(det.low_barrier);
+            const highLevel = Number.isFinite(detHi) && detHi > 0 ? detHi : Number((entrySpot + bar.highOffset).toFixed(r25.def.pip));
+            const lowLevel = Number.isFinite(detLo) && detLo > 0 ? detLo : Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
-              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYIN',
-              spot: entrySpot, entrySpot: entrySpot,
+              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYRANGE',
+              spot: r25.prices[r25.prices.length - 1] || entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
               stake: usedStake, payout: expectedPayout,

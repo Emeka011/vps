@@ -27,7 +27,7 @@ interface ScheduleConfig {
 interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
-  contractType: 'EXPIRYIN';
+  contractType: 'EXPIRYRANGE';
   spot: number;
   entrySpot: number;
   highLevel: number;
@@ -1038,7 +1038,7 @@ export default function App() {
 
           <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
             <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
-              Recovery · Vol 25 Ends Between (EXPIRYIN)
+              Recovery · Vol 25 Ends Between (EXPIRYRANGE)
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div>
@@ -1297,7 +1297,7 @@ export default function App() {
                           <td className="py-2 px-2.5 font-mono-tabular">{recoveryCountdownText}</td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-[#1e293b]">
-                          <td className="py-2 px-2.5">Ends Between (EXPIRYIN)</td>
+                          <td className="py-2 px-2.5">Ends Between (EXPIRYRANGE)</td>
                           <td className="py-2 px-2.5 text-right font-mono-tabular">
                             ${activeRecoveryTrade.stake.toFixed(2)} → ${activeRecoveryTrade.payout.toFixed(2)}
                           </td>

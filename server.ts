@@ -50,7 +50,7 @@ interface BotConfig {
 interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
-  contractType: 'EXPIRYIN';
+  contractType: 'EXPIRYRANGE';
   spot: number;
   entrySpot: number;
   highLevel: number;
@@ -1232,7 +1232,13 @@ class CloudBotEngine {
             return await this.sendRpc(makePayload(symKey, amt));
           } catch (propErr) {
             const pm = (propErr instanceof Error ? propErr.message : String(propErr)).toLowerCase();
-            if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+            if (
+              pm.includes('symbol') ||
+              pm.includes('property') ||
+              pm.includes('unexpected') ||
+              pm.includes('additional') ||
+              pm.includes('required')
+            ) {
               return await this.sendRpc(makePayload(altKey, amt));
             }
             throw propErr;
@@ -1467,7 +1473,7 @@ class CloudBotEngine {
         if (settledDone) return;
         settledDone = true;
         cleanup();
-        reject(new Error('EXPIRYIN settlement timeout'));
+        reject(new Error('EXPIRYRANGE settlement timeout'));
       }, timeoutMs);
       const stopPoll = setInterval(() => {
         if (!this.running && !settledDone) {
@@ -1487,6 +1493,12 @@ class CloudBotEngine {
         const poc = d.proposal_open_contract;
         if (!poc || Number(poc.contract_id) !== Number(cid)) return;
         if (this.activeRecoveryTrade) {
+          const es = Number(poc.entry_spot);
+          if (Number.isFinite(es) && es > 0) this.activeRecoveryTrade.entrySpot = es;
+          const hb = Number(poc.high_barrier);
+          if (Number.isFinite(hb) && hb > 0) this.activeRecoveryTrade.highLevel = hb;
+          const lb = Number(poc.low_barrier);
+          if (Number.isFinite(lb) && lb > 0) this.activeRecoveryTrade.lowLevel = lb;
           const pVal = Number(poc.profit);
           if (Number.isFinite(pVal)) {
             const txt = (pVal >= 0 ? '+$' : '-$') + Math.abs(pVal).toFixed(2);
@@ -1569,7 +1581,7 @@ class CloudBotEngine {
         this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
-          contractType: 'EXPIRYIN',
+          contractType: 'EXPIRYRANGE',
           spot: entrySpot,
           entrySpot,
           highLevel,
@@ -1596,7 +1608,7 @@ class CloudBotEngine {
           proposal: 1,
           amount: amt,
           basis: 'stake',
-          contract_type: 'EXPIRYIN',
+          contract_type: 'EXPIRYRANGE',
           currency: this.currency,
           duration: durMin,
           duration_unit: 'm',
@@ -1609,7 +1621,13 @@ class CloudBotEngine {
             return await this.sendRpc(makePayload(symKey, amt));
           } catch (propErr) {
             const pm = (propErr instanceof Error ? propErr.message : String(propErr)).toLowerCase();
-            if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
+            if (
+              pm.includes('symbol') ||
+              pm.includes('property') ||
+              pm.includes('unexpected') ||
+              pm.includes('additional') ||
+              pm.includes('required')
+            ) {
               return await this.sendRpc(makePayload(altKey, amt));
             }
             throw propErr;
@@ -1618,13 +1636,13 @@ class CloudBotEngine {
 
         const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
         let prop = await fetchProposal(probeStake);
-        if (!prop?.proposal?.id) throw new Error('Vol 25 Ends Between (EXPIRYIN) proposal unavailable');
+        if (!prop?.proposal?.id) throw new Error('Vol 25 Ends Between (EXPIRYRANGE) proposal unavailable');
 
         const probeAsk = Number(prop.proposal.ask_price || probeStake);
         const probePayout = Number(prop.proposal.payout || 0);
         const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
         if (!(yieldRate > 0.01)) {
-          throw new Error(`EXPIRYIN payout too low (${(yieldRate * 100).toFixed(1)}%)`);
+          throw new Error(`EXPIRYRANGE payout too low (${(yieldRate * 100).toFixed(1)}%)`);
         }
 
         usedStake = calcRecoveryStake(this.lossPool, yieldRate, remainingRisk);
@@ -1634,7 +1652,7 @@ class CloudBotEngine {
 
         if (Math.abs(usedStake - probeStake) >= 0.01) {
           prop = await fetchProposal(usedStake);
-          if (!prop?.proposal?.id) throw new Error('Recovery EXPIRYIN proposal unavailable');
+          if (!prop?.proposal?.id) throw new Error('Recovery EXPIRYRANGE proposal unavailable');
 
           const ask2 = Number(prop.proposal.ask_price || usedStake);
           const pay2 = Number(prop.proposal.payout || 0);
@@ -1649,7 +1667,7 @@ class CloudBotEngine {
             if (Math.abs(refinedStake - usedStake) >= 0.01) {
               usedStake = refinedStake;
               prop = await fetchProposal(usedStake);
-              if (!prop?.proposal?.id) throw new Error('Refined EXPIRYIN proposal unavailable');
+              if (!prop?.proposal?.id) throw new Error('Refined EXPIRYRANGE proposal unavailable');
             }
           }
         }
@@ -1665,25 +1683,37 @@ class CloudBotEngine {
         const pctStr =
           quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${regime.summary} -> R_25 EXPIRYIN $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${regime.summary} -> R_25 EXPIRYRANGE $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
         );
 
-        const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: usedStake });
+        const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: quotedAsk });
         if (!buyRes?.buy?.contract_id) {
-          throw new Error('EXPIRYIN buy failed');
+          throw new Error('EXPIRYRANGE buy failed');
         }
         usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
 
-        const entrySpot = r25Buf.prices[r25Buf.prices.length - 1] || currentSpot;
-        const highLevel = Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
-        const lowLevel = Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
+        const propSpot = Number(prop.proposal.spot);
+        const entrySpot =
+          Number.isFinite(propSpot) && propSpot > 0
+            ? propSpot
+            : r25Buf.prices[r25Buf.prices.length - 1] || currentSpot;
+        const detHi = Number(prop.proposal.contract_details?.high_barrier);
+        const detLo = Number(prop.proposal.contract_details?.low_barrier);
+        const highLevel =
+          Number.isFinite(detHi) && detHi > 0
+            ? detHi
+            : Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
+        const lowLevel =
+          Number.isFinite(detLo) && detLo > 0
+            ? detLo
+            : Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
         const endTime = Date.now() + durMin * 60 * 1000;
 
         this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
-          contractType: 'EXPIRYIN',
-          spot: entrySpot,
+          contractType: 'EXPIRYRANGE',
+          spot: r25Buf.prices[r25Buf.prices.length - 1] || entrySpot,
           entrySpot,
           highLevel,
           lowLevel,
