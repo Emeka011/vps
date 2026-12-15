@@ -184,7 +184,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         <div class="row3" style="margin-bottom:8px;">
           <div class="field" style="margin-bottom:0;">
             <label for="recOutDelaySec">Fallback (s)</label>
-            <input id="recOutDelaySec" class="mono" type="number" step="5" min="0" max="600" value="30" />
+            <input id="recOutDelaySec" class="mono" type="number" step="5" min="0" max="600" value="15" />
           </div>
           <div class="field" style="margin-bottom:0;">
             <label for="recOutSplits">Split Trades</label>
@@ -205,7 +205,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
           </div>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.4;">If Ends Between waits &ge; 30s in a trend, trades R_25 Goes Outside (~8% yield) across split trades when breakout velocity &amp; touch rate lock.</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.4;">If Ends Between waits &ge; 15s in a trend, trades R_25 Goes Outside (~8% yield) across split trades when breakout velocity &amp; touch rate lock.</div>
       </div>
 
       <button id="startBtn" class="btn" type="button">Start Engine</button>
@@ -374,8 +374,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       function getRecOutDelaySec() {
         const raw = String(el('recOutDelaySec').value || '').trim();
-        const d = raw === '' ? 30 : Number(raw);
-        return Number.isFinite(d) ? Math.max(0, Math.min(600, Math.round(d))) : 30;
+        const d = raw === '' ? 15 : Number(raw);
+        return Number.isFinite(d) ? Math.max(0, Math.min(600, Math.round(d))) : 15;
       }
 
       function getRecOutSplits() {
@@ -1142,25 +1142,21 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
         const metrics = 'VR20 ' + vr20.toFixed(2) + ' · ER ' + er30.toFixed(2) + '/' + er60.toFixed(2) + ' · RMS ' + rms20.toFixed(3) + ' · Touch ' + Math.round(owr * 100) + '%';
 
-        if (rms20 < maxB * 0.188 || rms60 < maxB * 0.155) {
+        if (rms20 < maxB * 0.166 || rms60 < maxB * 0.150) {
           outsideTrendStreak = 0;
           return { ok: false, tag: 'out_slow', summary: 'Waiting faster breakout velocity (' + metrics + ')' };
         }
-        if (vr10 < 1.30 || vr20 < 1.30) {
+        if (vr10 < 1.25 || vr20 < 1.35) {
           outsideTrendStreak = 0;
-          return { ok: false, tag: 'out_vr', summary: 'Waiting trend continuation VR >= 1.30 (' + metrics + ')' };
+          return { ok: false, tag: 'out_vr', summary: 'Waiting trend continuation VR >= 1.35 (' + metrics + ')' };
         }
-        if (er30 < 0.35 || er60 < 0.22) {
-          outsideTrendStreak = 0;
-          return { ok: false, tag: 'out_er', summary: 'Waiting sustained directional trend (' + metrics + ')' };
-        }
-        if (sp60 < maxB * 1.75) {
+        if (sp60 < maxB * 1.55) {
           outsideTrendStreak = 0;
           return { ok: false, tag: 'out_span', summary: 'Waiting wider breakout expansion (' + metrics + ')' };
         }
-        if (owr < 0.95) {
+        if (owr < 0.98) {
           outsideTrendStreak = 0;
-          return { ok: false, tag: 'out_hit', summary: 'Waiting >=95% outside touch rate (' + metrics + ')' };
+          return { ok: false, tag: 'out_hit', summary: 'Waiting >=98% outside touch rate (' + metrics + ')' };
         }
 
         if (peekOnly) {

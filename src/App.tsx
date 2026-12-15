@@ -211,7 +211,7 @@ export default function App() {
   const [recHighBarrierInput, setRecHighBarrierInput] = useState('+2.000');
   const [recLowBarrierInput, setRecLowBarrierInput] = useState('-2.000');
   const [recOutEnabled, setRecOutEnabled] = useState(true);
-  const [recOutDelaySecInput, setRecOutDelaySecInput] = useState('30');
+  const [recOutDelaySecInput, setRecOutDelaySecInput] = useState('15');
   const [recOutDurationInput, setRecOutDurationInput] = useState('2');
   const [recOutHighBarrierInput, setRecOutHighBarrierInput] = useState('+0.900');
   const [recOutLowBarrierInput, setRecOutLowBarrierInput] = useState('-0.900');
@@ -241,7 +241,7 @@ export default function App() {
       setRecHighBarrierInput(`+${Number(c.recoveryHighBarrier || 2.0).toFixed(3)}`);
       setRecLowBarrierInput(`-${Number(c.recoveryLowBarrier || 2.0).toFixed(3)}`);
       setRecOutEnabled(c.recoveryOutEnabled !== false);
-      setRecOutDelaySecInput(String(c.recoveryOutDelaySec ?? 30));
+      setRecOutDelaySecInput(String(c.recoveryOutDelaySec ?? 15));
       setRecOutDurationInput(String(c.recoveryOutDurationMin ?? 2));
       setRecOutHighBarrierInput(`+${Number(c.recoveryOutHighBarrier || 0.9).toFixed(3)}`);
       setRecOutLowBarrierInput(`-${Number(c.recoveryOutLowBarrier || 0.9).toFixed(3)}`);
@@ -418,7 +418,7 @@ export default function App() {
         600,
         Math.round(
           recOutDelaySecInput.trim() === '' || !Number.isFinite(Number(recOutDelaySecInput))
-            ? 30
+            ? 15
             : Number(recOutDelaySecInput)
         )
       )
@@ -1208,7 +1208,7 @@ export default function App() {
               </div>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-              When Ends Between waits &ge; {recOutDelaySecInput || 30}s in a trend, triggers R_25 Goes Outside (~8% payout) across {recOutSplitsInput || 2} split trades once breakout velocity &amp; touch rate align.
+              When Ends Between waits &ge; {recOutDelaySecInput || 15}s in a trend, triggers R_25 Goes Outside (~8% payout) across {recOutSplitsInput || 2} split trades once breakout velocity &amp; touch rate align.
             </p>
           </div>
 

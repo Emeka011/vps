@@ -351,7 +351,7 @@ function loadInitialConfig(): BotConfig {
     recoveryHighBarrier: 2.0,
     recoveryLowBarrier: 2.0,
     recoveryOutEnabled: true,
-    recoveryOutDelaySec: 30,
+    recoveryOutDelaySec: 15,
     recoveryOutDurationMin: 2,
     recoveryOutHighBarrier: 0.9,
     recoveryOutLowBarrier: 0.9,
@@ -1765,25 +1765,21 @@ class CloudBotEngine {
 
     const metrics = `VR20 ${vr20.toFixed(2)} · ER ${er30.toFixed(2)}/${er60.toFixed(2)} · RMS ${rms20.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
 
-    if (rms20 < maxB * 0.188 || rms60 < maxB * 0.155) {
+    if (rms20 < maxB * 0.166 || rms60 < maxB * 0.150) {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_slow', summary: `Waiting faster breakout velocity (${metrics})` };
     }
-    if (vr10 < 1.30 || vr20 < 1.30) {
+    if (vr10 < 1.25 || vr20 < 1.35) {
       this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR >= 1.30 (${metrics})` };
+      return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR >= 1.35 (${metrics})` };
     }
-    if (er30 < 0.35 || er60 < 0.22) {
-      this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_er', summary: `Waiting sustained directional trend (${metrics})` };
-    }
-    if (sp60 < maxB * 1.75) {
+    if (sp60 < maxB * 1.55) {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_span', summary: `Waiting wider breakout expansion (${metrics})` };
     }
-    if (owr < 0.95) {
+    if (owr < 0.98) {
       this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_hit', summary: `Waiting >=95% outside touch rate (${metrics})` };
+      return { ok: false, tag: 'out_hit', summary: `Waiting >=98% outside touch rate (${metrics})` };
     }
 
     if (peekOnly) {
@@ -1934,7 +1930,7 @@ class CloudBotEngine {
     const minBetween = Math.min(hiBetween, loBetween);
 
     const outEnabled = Boolean(this.config.recoveryOutEnabled);
-    const outDelayMs = Math.max(0, Math.min(600, Math.round(this.config.recoveryOutDelaySec ?? 30))) * 1000;
+    const outDelayMs = Math.max(0, Math.min(600, Math.round(this.config.recoveryOutDelaySec ?? 15))) * 1000;
     const durOutMin = Math.max(2, Math.min(60, Math.round(this.config.recoveryOutDurationMin || 2)));
     const hiOut = parseBarrierMagnitude(this.config.recoveryOutHighBarrier, 0.9);
     const loOut = parseBarrierMagnitude(this.config.recoveryOutLowBarrier, 0.9);
