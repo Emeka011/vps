@@ -44,13 +44,20 @@ interface BotConfig {
   recoveryDurationMin: number;
   recoveryHighBarrier: number;
   recoveryLowBarrier: number;
+  recoveryOutEnabled: boolean;
+  recoveryOutDelaySec: number;
+  recoveryOutDurationMin: number;
+  recoveryOutHighBarrier: number;
+  recoveryOutLowBarrier: number;
+  recoveryOutSplits: number;
   schedule: ScheduleConfig;
 }
 
 interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
-  contractType: 'EXPIRYRANGE';
+  contractType: 'EXPIRYRANGE' | 'UPORDOWN';
+  splitInfo?: string;
   spot: number;
   entrySpot: number;
   highLevel: number;
@@ -343,6 +350,12 @@ function loadInitialConfig(): BotConfig {
     recoveryDurationMin: 2,
     recoveryHighBarrier: 2.0,
     recoveryLowBarrier: 2.0,
+    recoveryOutEnabled: true,
+    recoveryOutDelaySec: 30,
+    recoveryOutDurationMin: 2,
+    recoveryOutHighBarrier: 0.9,
+    recoveryOutLowBarrier: 0.9,
+    recoveryOutSplits: 2,
     schedule: {
       enabled: false,
       startTime: '08:00',
@@ -399,6 +412,30 @@ function loadInitialConfig(): BotConfig {
         saved.recoveryLowBarrier,
         defaults.recoveryLowBarrier
       ),
+      recoveryOutEnabled:
+        typeof saved.recoveryOutEnabled === 'boolean'
+          ? saved.recoveryOutEnabled
+          : defaults.recoveryOutEnabled,
+      recoveryOutDelaySec:
+        typeof saved.recoveryOutDelaySec === 'number' && Number.isFinite(saved.recoveryOutDelaySec)
+          ? Math.max(0, Math.min(600, Math.round(saved.recoveryOutDelaySec)))
+          : defaults.recoveryOutDelaySec,
+      recoveryOutDurationMin:
+        typeof saved.recoveryOutDurationMin === 'number' && Number.isFinite(saved.recoveryOutDurationMin)
+          ? Math.max(2, Math.min(60, Math.round(saved.recoveryOutDurationMin)))
+          : defaults.recoveryOutDurationMin,
+      recoveryOutHighBarrier: parseBarrierMagnitude(
+        saved.recoveryOutHighBarrier,
+        defaults.recoveryOutHighBarrier
+      ),
+      recoveryOutLowBarrier: parseBarrierMagnitude(
+        saved.recoveryOutLowBarrier,
+        defaults.recoveryOutLowBarrier
+      ),
+      recoveryOutSplits:
+        typeof saved.recoveryOutSplits === 'number' && Number.isFinite(saved.recoveryOutSplits)
+          ? Math.max(1, Math.min(5, Math.round(saved.recoveryOutSplits)))
+          : defaults.recoveryOutSplits,
       schedule: {
         enabled: Boolean(saved.schedule?.enabled),
         startTime: isValidTimeHHMM(saved.schedule?.startTime) ? saved.schedule.startTime : '08:00',
@@ -431,6 +468,12 @@ function persistConfig(cfg: BotConfig): void {
     recoveryDurationMin: cfg.recoveryDurationMin,
     recoveryHighBarrier: cfg.recoveryHighBarrier,
     recoveryLowBarrier: cfg.recoveryLowBarrier,
+    recoveryOutEnabled: cfg.recoveryOutEnabled,
+    recoveryOutDelaySec: cfg.recoveryOutDelaySec,
+    recoveryOutDurationMin: cfg.recoveryOutDurationMin,
+    recoveryOutHighBarrier: cfg.recoveryOutHighBarrier,
+    recoveryOutLowBarrier: cfg.recoveryOutLowBarrier,
+    recoveryOutSplits: cfg.recoveryOutSplits,
     schedule: cfg.schedule,
   };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf8');
@@ -472,6 +515,10 @@ class CloudBotEngine {
   private r25TickSeq = 0;
   private lastAssessedR25Seq = -1;
   private calmStreak = 0;
+  private lastAssessedOutSeq = -1;
+  private outsideTrendStreak = 0;
+  private recoveryWaitStartedAt = 0;
+  private outsideSplitRemaining = 2;
   private r25HistorySynced = false;
   tpNextRunAt: number | null = null;
   activeRecoveryTrade: ActiveRecoveryTrade | null = null;
@@ -542,6 +589,12 @@ class CloudBotEngine {
         recoveryDurationMin: this.config.recoveryDurationMin,
         recoveryHighBarrier: this.config.recoveryHighBarrier,
         recoveryLowBarrier: this.config.recoveryLowBarrier,
+        recoveryOutEnabled: this.config.recoveryOutEnabled,
+        recoveryOutDelaySec: this.config.recoveryOutDelaySec,
+        recoveryOutDurationMin: this.config.recoveryOutDurationMin,
+        recoveryOutHighBarrier: this.config.recoveryOutHighBarrier,
+        recoveryOutLowBarrier: this.config.recoveryOutLowBarrier,
+        recoveryOutSplits: this.config.recoveryOutSplits,
         schedule: this.config.schedule,
       },
     };
@@ -632,6 +685,31 @@ class CloudBotEngine {
         patch.recoveryLowBarrier,
         this.config.recoveryLowBarrier
       );
+    }
+    if (typeof patch.recoveryOutEnabled === 'boolean') {
+      this.config.recoveryOutEnabled = patch.recoveryOutEnabled;
+    }
+    if (typeof patch.recoveryOutDelaySec === 'number' && Number.isFinite(patch.recoveryOutDelaySec)) {
+      this.config.recoveryOutDelaySec = Math.max(0, Math.min(600, Math.round(patch.recoveryOutDelaySec)));
+    }
+    if (typeof patch.recoveryOutDurationMin === 'number' && Number.isFinite(patch.recoveryOutDurationMin)) {
+      this.config.recoveryOutDurationMin = Math.max(2, Math.min(60, Math.round(patch.recoveryOutDurationMin)));
+    }
+    if (patch.recoveryOutHighBarrier !== undefined) {
+      this.config.recoveryOutHighBarrier = parseBarrierMagnitude(
+        patch.recoveryOutHighBarrier,
+        this.config.recoveryOutHighBarrier
+      );
+    }
+    if (patch.recoveryOutLowBarrier !== undefined) {
+      this.config.recoveryOutLowBarrier = parseBarrierMagnitude(
+        patch.recoveryOutLowBarrier,
+        this.config.recoveryOutLowBarrier
+      );
+    }
+    if (typeof patch.recoveryOutSplits === 'number' && Number.isFinite(patch.recoveryOutSplits)) {
+      this.config.recoveryOutSplits = Math.max(1, Math.min(5, Math.round(patch.recoveryOutSplits)));
+      if (this.lossPool === 0) this.outsideSplitRemaining = this.config.recoveryOutSplits;
     }
     if (patch.schedule && typeof patch.schedule === 'object') {
       this.config.schedule = {
@@ -749,6 +827,7 @@ class CloudBotEngine {
     if (sym === 'R_25') {
       this.r25TickSeq++;
       this.calmStreak = 0;
+      this.outsideTrendStreak = 0;
       this.r25HistorySynced = true;
     }
   }
@@ -769,12 +848,18 @@ class CloudBotEngine {
       if (this.activeRecoveryTrade) {
         this.activeRecoveryTrade.spot = quote;
         if (!this.activeRecoveryTrade.statusText.startsWith('Live P/L')) {
-          const inside =
-            quote < this.activeRecoveryTrade.highLevel &&
-            quote > this.activeRecoveryTrade.lowLevel;
-          this.activeRecoveryTrade.statusText = inside
-            ? 'Inside barrier zone'
-            : 'Outside barrier zone';
+          const outside =
+            quote > this.activeRecoveryTrade.highLevel ||
+            quote < this.activeRecoveryTrade.lowLevel;
+          if (this.activeRecoveryTrade.contractType === 'UPORDOWN') {
+            this.activeRecoveryTrade.statusText = outside
+              ? 'Outside target reached!'
+              : 'Tracking breakout trend';
+          } else {
+            this.activeRecoveryTrade.statusText = outside
+              ? 'Outside barrier zone'
+              : 'Inside barrier zone';
+          }
         }
       }
     }
@@ -1395,17 +1480,25 @@ class CloudBotEngine {
 
       if (profit >= 0) {
         this.lossPool = Math.max(0, r2(this.lossPool - profit));
-        if (this.lossPool === 0) this.step = 0;
+        if (this.lossPool === 0) {
+          this.step = 0;
+          this.recoveryWaitStartedAt = 0;
+        }
         this.avoidSymbol = null;
         this.cooldownUntil = Date.now() + 3000;
         this.log(`WIN ${candidate.def.label} (${candidate.target}) +$${profit.toFixed(2)}`);
       } else {
         this.avoidSymbol = candidate.def.symbol;
+        const wasZero = this.lossPool === 0;
         this.lossPool = r2(this.lossPool + Math.abs(profit));
         this.step = Math.max(1, this.step + 1);
+        if (wasZero || !this.recoveryWaitStartedAt) this.recoveryWaitStartedAt = Date.now();
+        this.outsideSplitRemaining = Math.max(1, Math.min(5, Math.round(this.config.recoveryOutSplits || 2)));
+        this.calmStreak = 0;
+        this.outsideTrendStreak = 0;
         this.cooldownUntil = Date.now() + 3000;
         this.log(
-          `LOSS ${candidate.def.label} -$${Math.abs(profit).toFixed(2)} -> Switching to Vol 25 Ends Between recovery (pool $${this.lossPool.toFixed(2)})`
+          `LOSS ${candidate.def.label} -$${Math.abs(profit).toFixed(2)} -> Switching to Vol 25 recovery (pool $${this.lossPool.toFixed(2)})`
         );
       }
 
@@ -1435,14 +1528,14 @@ class CloudBotEngine {
     }
   }
 
-  private assessR25RecoveryRegime(minBarrier: number, durMin: number): {
+  private assessR25RecoveryRegime(minBarrier: number, durMin: number, peekOnly = false): {
     ok: boolean;
     tag: string;
     summary: string;
   } {
     const prices = this.buffers['R_25'].prices;
-    const isNewTick = this.r25TickSeq !== this.lastAssessedR25Seq;
-    this.lastAssessedR25Seq = this.r25TickSeq;
+    const isNewTick = !peekOnly && this.r25TickSeq !== this.lastAssessedR25Seq;
+    if (!peekOnly) this.lastAssessedR25Seq = this.r25TickSeq;
 
     if (prices.length < 180) {
       this.calmStreak = 0;
@@ -1528,6 +1621,9 @@ class CloudBotEngine {
     const drift6 = Math.abs(p[m - 1] - p[m - 7]);
     const s60 = p.slice(-60);
     const center60 = Math.abs(p[m - 1] - (Math.max(...s60) + Math.min(...s60)) / 2);
+    const s120 = p.slice(-120);
+    const center120 = Math.abs(p[m - 1] - (Math.max(...s120) + Math.min(...s120)) / 2);
+    const meanDev180 = Math.abs(p[m - 1] - sma(180));
 
     const metrics = `VR20 ${vr20.toFixed(2)} · ER60 ${er60.toFixed(2)} · Span ${sp60.toFixed(2)} · Hit ${Math.round(pwr * 100)}%`;
 
@@ -1563,9 +1659,21 @@ class CloudBotEngine {
       this.calmStreak = 0;
       return { ok: false, tag: 'pwr', summary: `Waiting recent range stability (Hit ${Math.round(pwr * 100)}% < 91%) · ${metrics}` };
     }
-    if (center60 > minBarrier * 0.28) {
+    if (meanDev180 > minBarrier * 0.45) {
       this.calmStreak = 0;
-      return { ok: false, tag: 'edge', summary: `Waiting mid-range centering (offset ${center60.toFixed(2)}) · ${metrics}` };
+      return { ok: false, tag: 'overext', summary: `Blocked macro overextension (dev ${meanDev180.toFixed(2)}) · ${metrics}` };
+    }
+    if (center60 > minBarrier * 0.28 || center120 > minBarrier * 0.425) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'edge', summary: `Waiting range centering (${center60.toFixed(2)}/${center120.toFixed(2)}) · ${metrics}` };
+    }
+
+    if (peekOnly) {
+      return {
+        ok: true,
+        tag: 'calm',
+        summary: `Quiet range verified (${metrics})`,
+      };
     }
 
     if (isNewTick) this.calmStreak++;
@@ -1578,6 +1686,116 @@ class CloudBotEngine {
       tag: 'calm',
       summary: `Quiet range locked (2/2 · ${metrics})`,
     };
+  }
+
+  private assessR25TrendOutsideRegime(
+    hiOut: number,
+    loOut: number,
+    durMin: number,
+    peekOnly = false
+  ): { ok: boolean; tag: string; summary: string } {
+    const prices = this.buffers['R_25'].prices;
+    const isNewTick = !peekOnly && this.r25TickSeq !== this.lastAssessedOutSeq;
+    if (!peekOnly) this.lastAssessedOutSeq = this.r25TickSeq;
+
+    if (prices.length < 180) {
+      this.outsideTrendStreak = 0;
+      return {
+        ok: false,
+        tag: 'out_warmup',
+        summary: `Loading R_25 trend history (${prices.length}/180 ticks)`,
+      };
+    }
+
+    const p = prices.slice(-300);
+    const m = p.length;
+    const d: number[] = [];
+    for (let i = 1; i < m; i++) d.push(Math.abs(p[i] - p[i - 1]));
+
+    const er = (w: number) => {
+      const win = Math.min(w, m - 1);
+      const path = d.slice(-win).reduce((a, c) => a + c, 0);
+      return path > 0 ? Math.abs(p[m - 1] - p[m - 1 - win]) / path : 1;
+    };
+    const span = (w: number) => {
+      const sl = p.slice(-Math.min(w, m));
+      return Math.max(...sl) - Math.min(...sl);
+    };
+    const r1: number[] = [];
+    for (let k = m - 120; k < m; k++) r1.push(p[k] - p[k - 1]);
+    const v1 = r1.reduce((a, c) => a + c * c, 0) / r1.length || 1e-6;
+    const vr = (q: number, winLen: number) => {
+      const rq: number[] = [];
+      const start = Math.max(q, m - winLen);
+      for (let k = start; k < m; k++) rq.push(p[k] - p[k - q]);
+      const vq = rq.reduce((a, c) => a + c * c, 0) / (rq.length || 1);
+      return vq / (q * v1);
+    };
+
+    const rms = (w: number) => {
+      const sl = d.slice(-Math.min(w, d.length));
+      return Math.sqrt(sl.reduce((a, c) => a + c * c, 0) / (sl.length || 1));
+    };
+
+    const horizonTicks = Math.min(150, Math.max(30, Math.round(durMin * 30)));
+    let ow = 0;
+    let on = 0;
+    const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+    for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
+      on++;
+      let touched = false;
+      for (let j = k + 1; j <= k + horizonTicks; j++) {
+        if (p[j] > p[k] + hiOut || p[j] < p[k] - loOut) {
+          touched = true;
+          break;
+        }
+      }
+      if (touched) ow++;
+    }
+    const owr = on > 0 ? ow / on : 0;
+
+    const maxB = Math.max(hiOut, loOut);
+    const rms20 = rms(20);
+    const rms60 = rms(60);
+    const vr10 = vr(10, 120);
+    const vr20 = vr(20, 150);
+    const er30 = er(30);
+    const er60 = er(60);
+    const sp60 = span(60);
+
+    const metrics = `VR20 ${vr20.toFixed(2)} · ER ${er30.toFixed(2)}/${er60.toFixed(2)} · RMS ${rms20.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
+
+    if (rms20 < maxB * 0.188 || rms60 < maxB * 0.155) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_slow', summary: `Waiting faster breakout velocity (${metrics})` };
+    }
+    if (vr10 < 1.30 || vr20 < 1.30) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR >= 1.30 (${metrics})` };
+    }
+    if (er30 < 0.35 || er60 < 0.22) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_er', summary: `Waiting sustained directional trend (${metrics})` };
+    }
+    if (sp60 < maxB * 1.75) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_span', summary: `Waiting wider breakout expansion (${metrics})` };
+    }
+    if (owr < 0.95) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_hit', summary: `Waiting >=95% outside touch rate (${metrics})` };
+    }
+
+    if (peekOnly) {
+      return { ok: true, tag: 'trend', summary: `Trend breakout verified (${metrics})` };
+    }
+
+    if (isNewTick) this.outsideTrendStreak++;
+    if (this.outsideTrendStreak < 2) {
+      return { ok: false, tag: 'out_confirm', summary: `Confirming trend breakout (${this.outsideTrendStreak}/2) · ${metrics}` };
+    }
+
+    return { ok: true, tag: 'trend', summary: `Trend breakout locked (2/2 · ${metrics})` };
   }
 
   private waitRecoveryEnd(endTime: number): Promise<number> {
@@ -1597,6 +1815,40 @@ class CloudBotEngine {
     });
   }
 
+  private waitOutsideRecoveryEnd(endTime: number, highLevel: number, lowLevel: number): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const cleanup = () => {
+        clearInterval(chk);
+        const idx = this.waiters.indexOf(onTick);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+      };
+      const onTick = (sym: string, q: number) => {
+        if (done || sym !== 'R_25') return;
+        if (q > highLevel || q < lowLevel) {
+          done = true;
+          cleanup();
+          resolve(true);
+        }
+      };
+      const chk = setInterval(() => {
+        if (done) return;
+        if (!this.running) {
+          done = true;
+          cleanup();
+          reject(new Error('Stopped'));
+          return;
+        }
+        if (Date.now() >= endTime) {
+          done = true;
+          cleanup();
+          resolve(false);
+        }
+      }, 250);
+      this.waiters.push(onTick);
+    });
+  }
+
   private waitContractSettlement(cid: number, timeoutMs: number): Promise<any> {
     return new Promise((resolve, reject) => {
       const activeWs = this.ws;
@@ -1613,7 +1865,7 @@ class CloudBotEngine {
         if (settledDone) return;
         settledDone = true;
         cleanup();
-        reject(new Error('EXPIRYRANGE settlement timeout'));
+        reject(new Error('Recovery settlement timeout'));
       }, timeoutMs);
       const stopPoll = setInterval(() => {
         if (!this.running && !settledDone) {
@@ -1674,27 +1926,70 @@ class CloudBotEngine {
       return;
     }
 
-    const durMin = Math.max(2, Math.min(60, Math.round(this.config.recoveryDurationMin || 2)));
-    const hiMag = parseBarrierMagnitude(this.config.recoveryHighBarrier, 2.0);
-    const loMag = parseBarrierMagnitude(this.config.recoveryLowBarrier, 2.0);
-    const minBarrier = Math.min(hiMag, loMag);
+    if (!this.recoveryWaitStartedAt) this.recoveryWaitStartedAt = Date.now();
 
-    const regime = this.assessR25RecoveryRegime(minBarrier, durMin);
-    this.recoveryGateText = regime.summary;
-    if (!regime.ok) {
-      if (this.lastGateLogTag !== regime.tag) {
-        this.lastGateLogTag = regime.tag;
-        this.log(regime.summary);
+    const durBetweenMin = Math.max(2, Math.min(60, Math.round(this.config.recoveryDurationMin || 2)));
+    const hiBetween = parseBarrierMagnitude(this.config.recoveryHighBarrier, 2.0);
+    const loBetween = parseBarrierMagnitude(this.config.recoveryLowBarrier, 2.0);
+    const minBetween = Math.min(hiBetween, loBetween);
+
+    const outEnabled = Boolean(this.config.recoveryOutEnabled);
+    const outDelayMs = Math.max(0, Math.min(600, Math.round(this.config.recoveryOutDelaySec ?? 30))) * 1000;
+    const durOutMin = Math.max(2, Math.min(60, Math.round(this.config.recoveryOutDurationMin || 2)));
+    const hiOut = parseBarrierMagnitude(this.config.recoveryOutHighBarrier, 0.9);
+    const loOut = parseBarrierMagnitude(this.config.recoveryOutLowBarrier, 0.9);
+    const splitsTotal = Math.max(1, Math.min(5, Math.round(this.config.recoveryOutSplits || 2)));
+
+    const quietRegime = this.assessR25RecoveryRegime(minBetween, durBetweenMin);
+    let selectedContract: 'EXPIRYRANGE' | 'UPORDOWN' | null = quietRegime.ok ? 'EXPIRYRANGE' : null;
+    let activeRegime = quietRegime;
+
+    if (!selectedContract && outEnabled) {
+      const waitedMs = Date.now() - this.recoveryWaitStartedAt;
+      const trendRegime = this.assessR25TrendOutsideRegime(hiOut, loOut, durOutMin);
+      if (waitedMs >= outDelayMs) {
+        if (trendRegime.ok) {
+          selectedContract = 'UPORDOWN';
+          activeRegime = trendRegime;
+        } else {
+          const splitLeft = Math.max(1, Math.min(splitsTotal, this.outsideSplitRemaining || splitsTotal));
+          this.recoveryGateText = `Calm: ${quietRegime.summary} | Trend (${splitLeft}/${splitsTotal} split): ${trendRegime.summary}`;
+        }
+      } else {
+        const remSec = Math.ceil((outDelayMs - waitedMs) / 1000);
+        this.recoveryGateText = `${quietRegime.summary} · Goes Outside fallback in ${remSec}s`;
+      }
+    } else {
+      this.recoveryGateText = quietRegime.summary;
+    }
+
+    if (!selectedContract) {
+      if (this.lastGateLogTag !== activeRegime.tag) {
+        this.lastGateLogTag = activeRegime.tag;
+        this.log(this.recoveryGateText);
       }
       return;
     }
+
     this.lastGateLogTag = '';
     this.calmStreak = 0;
+    this.outsideTrendStreak = 0;
 
+    const isOutside = selectedContract === 'UPORDOWN';
+    const durMin = isOutside ? durOutMin : durBetweenMin;
+    const hiMag = isOutside ? hiOut : hiBetween;
+    const loMag = isOutside ? loOut : loBetween;
     const highOffset = hiMag;
     const lowOffset = -loMag;
     const highStr = `+${hiMag.toFixed(3)}`;
     const lowStr = `-${loMag.toFixed(3)}`;
+    const splitLeft = isOutside
+      ? Math.max(1, Math.min(splitsTotal, this.outsideSplitRemaining || splitsTotal))
+      : 1;
+    const splitIdx = isOutside ? Math.max(1, splitsTotal - splitLeft + 1) : 1;
+    const splitLabel = isOutside && splitsTotal > 1 ? `Split ${splitIdx}/${splitsTotal}` : '';
+    const targetPoolAmount = isOutside && splitLeft > 1 ? r2(this.lossPool / splitLeft) : this.lossPool;
+    const contractLabel = isOutside ? 'Goes Outside' : 'Ends Between';
     const roundNum = this.recoveryRoundCount + 1;
     const stepUsed = Math.max(1, this.step);
 
@@ -1705,8 +2000,8 @@ class CloudBotEngine {
       let expectedPayout = 0;
 
       if (this.config.mode === 'paper') {
-        const paperYield = 0.18;
-        usedStake = calcRecoveryStake(this.lossPool, paperYield, remainingRisk);
+        const paperYield = isOutside ? 0.08 : 0.18;
+        usedStake = calcRecoveryStake(targetPoolAmount, paperYield, remainingRisk);
         if (usedStake < 0.35) {
           this.log('Remaining Stop Loss below $0.35 minimum stake. Engine stopped.');
           this.stop('sl');
@@ -1722,7 +2017,8 @@ class CloudBotEngine {
         this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
-          contractType: 'EXPIRYRANGE',
+          contractType: selectedContract,
+          splitInfo: splitLabel,
           spot: entrySpot,
           entrySpot,
           highLevel,
@@ -1732,15 +2028,21 @@ class CloudBotEngine {
           stake: usedStake,
           payout: expectedPayout,
           endTime,
-          statusText: 'Inside barrier zone',
+          statusText: isOutside ? 'Tracking breakout trend' : 'Inside barrier zone',
         };
 
+        const splitTag = splitLabel ? ` (${splitLabel} · Target $${targetPoolAmount.toFixed(2)})` : '';
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] [PAPER] ${regime.summary} -> R_25 Ends Between ($${usedStake.toFixed(2)}, ${lowStr}/${highStr}, ${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}${splitTag}] [PAPER] ${activeRegime.summary} -> R_25 ${contractLabel} ($${usedStake.toFixed(2)}, ${lowStr}/${highStr}, ${durMin}m)`
         );
 
-        const exitSpot = await this.waitRecoveryEnd(endTime);
-        const won = exitSpot < highLevel && exitSpot > lowLevel;
+        let won = false;
+        if (isOutside) {
+          won = await this.waitOutsideRecoveryEnd(endTime, highLevel, lowLevel);
+        } else {
+          const exitSpot = await this.waitRecoveryEnd(endTime);
+          won = exitSpot < highLevel && exitSpot > lowLevel;
+        }
         profit = won ? r2(usedStake * paperYield) : -usedStake;
       } else {
         const symKey = this.isPat ? 'underlying_symbol' : 'symbol';
@@ -1749,7 +2051,7 @@ class CloudBotEngine {
           proposal: 1,
           amount: amt,
           basis: 'stake',
-          contract_type: 'EXPIRYRANGE',
+          contract_type: selectedContract,
           currency: this.currency,
           duration: durMin,
           duration_unit: 'm',
@@ -1777,38 +2079,38 @@ class CloudBotEngine {
 
         const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
         let prop = await fetchProposal(probeStake);
-        if (!prop?.proposal?.id) throw new Error('Vol 25 Ends Between (EXPIRYRANGE) proposal unavailable');
+        if (!prop?.proposal?.id) throw new Error(`Vol 25 ${contractLabel} (${selectedContract}) proposal unavailable`);
 
         const probeAsk = Number(prop.proposal.ask_price || probeStake);
         const probePayout = Number(prop.proposal.payout || 0);
         const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
         if (!(yieldRate > 0.01)) {
-          throw new Error(`EXPIRYRANGE payout too low (${(yieldRate * 100).toFixed(1)}%)`);
+          throw new Error(`${selectedContract} payout too low (${(yieldRate * 100).toFixed(1)}%)`);
         }
 
-        usedStake = calcRecoveryStake(this.lossPool, yieldRate, remainingRisk);
+        usedStake = calcRecoveryStake(targetPoolAmount, yieldRate, remainingRisk);
         if (usedStake < 0.35) {
           throw new Error('Remaining Stop Loss below $0.35 minimum stake');
         }
 
         if (Math.abs(usedStake - probeStake) >= 0.01) {
           prop = await fetchProposal(usedStake);
-          if (!prop?.proposal?.id) throw new Error('Recovery EXPIRYRANGE proposal unavailable');
+          if (!prop?.proposal?.id) throw new Error(`Recovery ${selectedContract} proposal unavailable`);
 
           const ask2 = Number(prop.proposal.ask_price || usedStake);
           const pay2 = Number(prop.proposal.payout || 0);
           const yield2 = ask2 > 0 ? (pay2 - ask2) / ask2 : 0;
           const net2 = r2(pay2 - ask2);
-          if (yield2 > 0.01 && net2 < this.lossPool && usedStake < remainingRisk) {
-            let refinedStake = calcRecoveryStake(this.lossPool, yield2, remainingRisk);
+          if (yield2 > 0.01 && net2 < targetPoolAmount && usedStake < remainingRisk) {
+            let refinedStake = calcRecoveryStake(targetPoolAmount, yield2, remainingRisk);
             if (refinedStake <= usedStake) {
-              const extra = Math.max(0.01, Math.ceil(((this.lossPool - net2) / yield2) * 100) / 100);
+              const extra = Math.max(0.01, Math.ceil(((targetPoolAmount - net2) / yield2) * 100) / 100);
               refinedStake = r2(Math.min(remainingRisk, usedStake + extra));
             }
             if (Math.abs(refinedStake - usedStake) >= 0.01) {
               usedStake = refinedStake;
               prop = await fetchProposal(usedStake);
-              if (!prop?.proposal?.id) throw new Error('Refined EXPIRYRANGE proposal unavailable');
+              if (!prop?.proposal?.id) throw new Error(`Refined ${selectedContract} proposal unavailable`);
             }
           }
         }
@@ -1821,15 +2123,24 @@ class CloudBotEngine {
           );
         }
 
+        const preBuyCheck = isOutside
+          ? this.assessR25TrendOutsideRegime(hiOut, loOut, durOutMin, true)
+          : this.assessR25RecoveryRegime(minBetween, durBetweenMin, true);
+        if (!preBuyCheck.ok) {
+          this.recoveryGateText = preBuyCheck.summary;
+          throw new Error(`Market shifted before buy (${preBuyCheck.summary})`);
+        }
+
         const pctStr =
           quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
+        const splitTag = splitLabel ? ` · ${splitLabel}` : '';
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${regime.summary} -> R_25 EXPIRYRANGE $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}${splitTag}] ${activeRegime.summary} -> R_25 ${selectedContract} $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
         );
 
         const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: quotedAsk });
         if (!buyRes?.buy?.contract_id) {
-          throw new Error('EXPIRYRANGE buy failed');
+          throw new Error(`${selectedContract} buy failed`);
         }
         usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
 
@@ -1853,7 +2164,8 @@ class CloudBotEngine {
         this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
-          contractType: 'EXPIRYRANGE',
+          contractType: selectedContract,
+          splitInfo: splitLabel,
           spot: r25Buf.prices[r25Buf.prices.length - 1] || entrySpot,
           entrySpot,
           highLevel,
@@ -1878,12 +2190,13 @@ class CloudBotEngine {
       this.pnl = r2(this.pnl + profit);
       this.balance = r2(this.balance + profit);
 
+      const ledgerSuffix = splitLabel ? ` · ${splitLabel}` : '';
       this.ledger = [
         {
           id: ++this.seqId,
           time: new Date().toLocaleTimeString(),
           label: 'Vol 25',
-          target: `Ends Between (${lowStr}/${highStr} · ${durMin}m)`,
+          target: `${contractLabel} (${lowStr}/${highStr} · ${durMin}m${ledgerSuffix})`,
           stake: usedStake,
           profit,
           step: stepUsed,
@@ -1894,15 +2207,21 @@ class CloudBotEngine {
       if (profit >= 0) {
         this.lossPool = Math.max(0, r2(this.lossPool - profit));
         this.calmStreak = 0;
+        this.outsideTrendStreak = 0;
         if (this.lossPool === 0) {
           this.step = 0;
+          this.recoveryWaitStartedAt = 0;
+          this.outsideSplitRemaining = splitsTotal;
           this.recoveryGateText = '';
           this.log(
             `Recovery #${roundNum} WIN (+$${profit.toFixed(2)}) -> Loss cleared! Returning to Main Strategy.`
           );
         } else {
+          if (isOutside) {
+            this.outsideSplitRemaining = Math.max(1, splitLeft - 1);
+          }
           this.log(
-            `Recovery #${roundNum} PARTIAL (+$${profit.toFixed(2)}) -> Remaining pool $${this.lossPool.toFixed(2)}`
+            `Recovery #${roundNum} PARTIAL (+$${profit.toFixed(2)}) -> Remaining pool $${this.lossPool.toFixed(2)}${isOutside ? ` (Split next ${this.outsideSplitRemaining} left)` : ''}`
           );
         }
         this.cooldownUntil = Date.now() + 3000;
@@ -1910,9 +2229,11 @@ class CloudBotEngine {
         this.lossPool = r2(this.lossPool + Math.abs(profit));
         this.step = stepUsed + 1;
         this.calmStreak = 0;
-        this.cooldownUntil = Date.now() + 45000;
+        this.outsideTrendStreak = 0;
+        this.outsideSplitRemaining = splitsTotal;
+        this.cooldownUntil = Date.now() + (isOutside ? 30000 : 45000);
         this.log(
-          `Recovery #${roundNum} LOSS (-$${Math.abs(profit).toFixed(2)}) -> Pool $${this.lossPool.toFixed(2)} (S${this.step}) · Cooling 45s for calm range`
+          `Recovery #${roundNum} LOSS (-$${Math.abs(profit).toFixed(2)}) -> Pool $${this.lossPool.toFixed(2)} (S${this.step}) · Cooling ${isOutside ? 30 : 45}s`
         );
       }
 
@@ -1977,7 +2298,9 @@ class CloudBotEngine {
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
     this.calmStreak = 0;
+    this.outsideTrendStreak = 0;
     this.r25HistorySynced = false;
+    if (this.lossPool > 0 && !this.recoveryWaitStartedAt) this.recoveryWaitStartedAt = Date.now();
     MARKETS.forEach((m) => {
       this.buffers[m.symbol].prices = [];
       this.buffers[m.symbol].digits = [];
@@ -2016,6 +2339,9 @@ class CloudBotEngine {
         } else {
           this.recoveryGateText = '';
           this.lastGateLogTag = '';
+          this.calmStreak = 0;
+          this.outsideTrendStreak = 0;
+          this.recoveryWaitStartedAt = 0;
           const pick =
             rows.find((r) => r.contract && r.def.symbol !== this.avoidSymbol) ||
             rows.find((r) => r.contract);
@@ -2049,6 +2375,7 @@ class CloudBotEngine {
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
     this.calmStreak = 0;
+    this.outsideTrendStreak = 0;
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
       this.loopTimer = null;
@@ -2067,6 +2394,9 @@ class CloudBotEngine {
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
     this.calmStreak = 0;
+    this.outsideTrendStreak = 0;
+    this.recoveryWaitStartedAt = 0;
+    this.outsideSplitRemaining = Math.max(1, Math.min(5, Math.round(this.config.recoveryOutSplits || 2)));
     this.avoidSymbol = null;
     this.cooldownUntil = 0;
     this.completedScheduleWindowKey = null;

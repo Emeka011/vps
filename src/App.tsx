@@ -27,7 +27,8 @@ interface ScheduleConfig {
 interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
-  contractType: 'EXPIRYRANGE';
+  contractType: 'EXPIRYRANGE' | 'UPORDOWN';
+  splitInfo?: string;
   spot: number;
   entrySpot: number;
   highLevel: number;
@@ -97,6 +98,12 @@ interface PublicBotState {
     recoveryDurationMin: number;
     recoveryHighBarrier: number;
     recoveryLowBarrier: number;
+    recoveryOutEnabled: boolean;
+    recoveryOutDelaySec: number;
+    recoveryOutDurationMin: number;
+    recoveryOutHighBarrier: number;
+    recoveryOutLowBarrier: number;
+    recoveryOutSplits: number;
     schedule: ScheduleConfig;
   };
 }
@@ -203,6 +210,12 @@ export default function App() {
   const [recDurationInput, setRecDurationInput] = useState('2');
   const [recHighBarrierInput, setRecHighBarrierInput] = useState('+2.000');
   const [recLowBarrierInput, setRecLowBarrierInput] = useState('-2.000');
+  const [recOutEnabled, setRecOutEnabled] = useState(true);
+  const [recOutDelaySecInput, setRecOutDelaySecInput] = useState('30');
+  const [recOutDurationInput, setRecOutDurationInput] = useState('2');
+  const [recOutHighBarrierInput, setRecOutHighBarrierInput] = useState('+0.900');
+  const [recOutLowBarrierInput, setRecOutLowBarrierInput] = useState('-0.900');
+  const [recOutSplitsInput, setRecOutSplitsInput] = useState('2');
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedStart, setSchedStart] = useState('08:00');
   const [schedStop, setSchedStop] = useState('22:00');
@@ -227,6 +240,12 @@ export default function App() {
       setRecDurationInput(String(c.recoveryDurationMin ?? 2));
       setRecHighBarrierInput(`+${Number(c.recoveryHighBarrier || 2.0).toFixed(3)}`);
       setRecLowBarrierInput(`-${Number(c.recoveryLowBarrier || 2.0).toFixed(3)}`);
+      setRecOutEnabled(c.recoveryOutEnabled !== false);
+      setRecOutDelaySecInput(String(c.recoveryOutDelaySec ?? 30));
+      setRecOutDurationInput(String(c.recoveryOutDurationMin ?? 2));
+      setRecOutHighBarrierInput(`+${Number(c.recoveryOutHighBarrier || 0.9).toFixed(3)}`);
+      setRecOutLowBarrierInput(`-${Number(c.recoveryOutLowBarrier || 0.9).toFixed(3)}`);
+      setRecOutSplitsInput(String(c.recoveryOutSplits ?? 2));
       setSchedEnabled(Boolean(c.schedule.enabled));
       setSchedStart(c.schedule.startTime || '08:00');
       setSchedStop(c.schedule.stopTime || '22:00');
@@ -392,6 +411,25 @@ export default function App() {
     ),
     recoveryHighBarrier: formatBarrierStr(recHighBarrierInput, '+', 2.0),
     recoveryLowBarrier: formatBarrierStr(recLowBarrierInput, '-', 2.0),
+    recoveryOutEnabled: recOutEnabled,
+    recoveryOutDelaySec: Math.max(
+      0,
+      Math.min(
+        600,
+        Math.round(
+          recOutDelaySecInput.trim() === '' || !Number.isFinite(Number(recOutDelaySecInput))
+            ? 30
+            : Number(recOutDelaySecInput)
+        )
+      )
+    ),
+    recoveryOutDurationMin: Math.max(
+      2,
+      Math.min(60, Math.round(Number(recOutDurationInput) || 2))
+    ),
+    recoveryOutHighBarrier: formatBarrierStr(recOutHighBarrierInput, '+', 0.9),
+    recoveryOutLowBarrier: formatBarrierStr(recOutLowBarrierInput, '-', 0.9),
+    recoveryOutSplits: Math.max(1, Math.min(5, Math.round(Number(recOutSplitsInput) || 2))),
     schedule: {
       enabled: schedEnabled,
       startTime: schedStart,
@@ -1087,6 +1125,94 @@ export default function App() {
           </div>
 
           <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
+            <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2 cursor-pointer">
+              <span>Backup Trending · Vol 25 Goes Outside</span>
+              <input
+                type="checkbox"
+                checked={recOutEnabled}
+                onChange={(e) => setRecOutEnabled(e.target.checked)}
+                className="w-4 h-4 accent-[#2563eb] cursor-pointer"
+              />
+            </label>
+            <div className="grid grid-cols-3 gap-2 mb-2">
+              <div>
+                <label htmlFor="recOutDelay" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Fallback (s)
+                </label>
+                <input
+                  id="recOutDelay"
+                  type="number"
+                  step="5"
+                  min="0"
+                  max="600"
+                  value={recOutDelaySecInput}
+                  onChange={(e) => setRecOutDelaySecInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+              <div>
+                <label htmlFor="recOutSplits" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Split Trades
+                </label>
+                <input
+                  id="recOutSplits"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max="5"
+                  value={recOutSplitsInput}
+                  onChange={(e) => setRecOutSplitsInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+              <div>
+                <label htmlFor="recOutDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Dur (min)
+                </label>
+                <input
+                  id="recOutDur"
+                  type="number"
+                  step="1"
+                  min="2"
+                  max="60"
+                  value={recOutDurationInput}
+                  onChange={(e) => setRecOutDurationInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="recOutHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  High (+)
+                </label>
+                <input
+                  id="recOutHigh"
+                  type="text"
+                  value={recOutHighBarrierInput}
+                  onChange={(e) => setRecOutHighBarrierInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+              <div>
+                <label htmlFor="recOutLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Low (-)
+                </label>
+                <input
+                  id="recOutLow"
+                  type="text"
+                  value={recOutLowBarrierInput}
+                  onChange={(e) => setRecOutLowBarrierInput(e.target.value)}
+                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                />
+              </div>
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
+              When Ends Between waits &ge; {recOutDelaySecInput || 30}s in a trend, triggers R_25 Goes Outside (~8% payout) across {recOutSplitsInput || 2} split trades once breakout velocity &amp; touch rate align.
+            </p>
+          </div>
+
+          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
             <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2.5 cursor-pointer">
               <span>Daily 24/7 Cloud Schedule</span>
               <input
@@ -1200,7 +1326,7 @@ export default function App() {
           </button>
 
           <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs text-slate-500 dark:text-[#94a3b8]">
-            Main: {mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'} · Loss Recovery: Vol 25 Ends Between (calm-filtered, stake scales to recover loss only)
+            Main: {mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'} · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)
           </div>
         </section>
 
@@ -1257,7 +1383,11 @@ export default function App() {
             <div className="bg-white border border-amber-300 dark:bg-[#111827] dark:border-amber-500/40 rounded-[10px] p-5">
               <div className="flex items-center justify-between gap-3 mb-2.5">
                 <h3 className="text-[15px] font-semibold">
-                  Vol 25 Ends Between Recovery (R_25)
+                  {activeRecoveryTrade
+                    ? activeRecoveryTrade.contractType === 'UPORDOWN'
+                      ? `Vol 25 Goes Outside Recovery (R_25${activeRecoveryTrade.splitInfo ? ` · ${activeRecoveryTrade.splitInfo}` : ''})`
+                      : 'Vol 25 Ends Between Recovery (R_25)'
+                    : 'Vol 25 Dual-Regime Recovery (R_25)'}
                 </h3>
                 <span className="font-mono-tabular text-xs font-medium text-amber-600 dark:text-[#f59e0b] whitespace-nowrap">
                   {activeRecoveryTrade ? recoveryCountdownText : `Target: $${lossPool.toFixed(2)}`}
@@ -1278,7 +1408,7 @@ export default function App() {
                     {!activeRecoveryTrade ? (
                       <tr>
                         <td colSpan={5} className="py-2.5 px-2.5 text-slate-600 dark:text-[#94a3b8] font-mono-tabular">
-                          {recoveryGateText || `Scanning R_25 calm regime to recover $${lossPool.toFixed(2)} loss...`}
+                          {recoveryGateText || `Scanning R_25 calm/trending regime to recover $${lossPool.toFixed(2)} loss...`}
                         </td>
                       </tr>
                     ) : (
@@ -1297,7 +1427,11 @@ export default function App() {
                           <td className="py-2 px-2.5 font-mono-tabular">{recoveryCountdownText}</td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-[#1e293b]">
-                          <td className="py-2 px-2.5">Ends Between (EXPIRYRANGE)</td>
+                          <td className="py-2 px-2.5">
+                            {activeRecoveryTrade.contractType === 'UPORDOWN'
+                              ? `Goes Outside (UPORDOWN${activeRecoveryTrade.splitInfo ? ` · ${activeRecoveryTrade.splitInfo}` : ''})`
+                              : 'Ends Between (EXPIRYRANGE)'}
+                          </td>
                           <td className="py-2 px-2.5 text-right font-mono-tabular">
                             ${activeRecoveryTrade.stake.toFixed(2)} → ${activeRecoveryTrade.payout.toFixed(2)}
                           </td>

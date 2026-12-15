@@ -3,7 +3,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SteadyEdge — Differs/Accu + Vol 25 Ends Between Recovery (Standalone)</title>
+  <title>SteadyEdge — Differs/Accu + Vol 25 Dual-Regime Recovery (Standalone)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
@@ -176,9 +176,41 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         </div>
       </div>
 
+      <div class="divider">
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;cursor:pointer;">
+          <span style="font-size:12px;font-weight:600;">Backup Trending · Vol 25 Goes Outside</span>
+          <input id="recOutEnabled" type="checkbox" checked style="width:16px;height:16px;accent-color:var(--accent);cursor:pointer;" />
+        </label>
+        <div class="row3" style="margin-bottom:8px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="recOutDelaySec">Fallback (s)</label>
+            <input id="recOutDelaySec" class="mono" type="number" step="5" min="0" max="600" value="30" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="recOutSplits">Split Trades</label>
+            <input id="recOutSplits" class="mono" type="number" step="1" min="1" max="5" value="2" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="recOutDuration">Dur (min)</label>
+            <input id="recOutDuration" class="mono" type="number" step="1" min="2" max="60" value="2" />
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field" style="margin-bottom:0;">
+            <label for="recOutHighBarrier">High (+)</label>
+            <input id="recOutHighBarrier" class="mono" type="text" value="+0.900" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="recOutLowBarrier">Low (-)</label>
+            <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.4;">If Ends Between waits &ge; 30s in a trend, trades R_25 Goes Outside (~8% yield) across split trades when breakout velocity &amp; touch rate lock.</div>
+      </div>
+
       <button id="startBtn" class="btn" type="button">Start Engine</button>
       <button id="resetBtn" class="btn-ghost" type="button">Reset Session</button>
-      <div class="status-line" id="reasonText">Main: Differs + Accu · Loss Recovery: Vol 25 Ends Between (calm-market gated, loss-only sizing)</div>
+      <div class="status-line" id="reasonText">Main: Differs + Accu · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)</div>
     </section>
 
     <section style="display:flex;flex-direction:column;gap:16px;">
@@ -191,7 +223,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       <div class="panel" id="recPanel" style="display:none;border-color:var(--amber);">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-          <h3 style="font-size:15px;">Vol 25 Ends Between Recovery (R_25)</h3>
+          <h3 style="font-size:15px;" id="recTitle">Vol 25 Dual-Regime Recovery (R_25)</h3>
           <span class="mono amber" style="font-size:12px;font-weight:600;" id="recWaitText">Active</span>
         </div>
         <table>
@@ -275,7 +307,11 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let lastGateLogTag = '';
       let r25TickSeq = 0;
       let lastAssessedR25Seq = -1;
+      let lastAssessedOutSeq = -1;
       let calmStreak = 0;
+      let outsideTrendStreak = 0;
+      let recoveryWaitStartedAt = 0;
+      let outsideSplitRemaining = 2;
       let r25HistorySynced = false;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
@@ -313,9 +349,38 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         };
       }
 
+      function parseOutsideBarriers() {
+        const hi = parseBarrierField('recOutHighBarrier', 0.9);
+        const lo = parseBarrierField('recOutLowBarrier', 0.9);
+        return {
+          hiMag: hi,
+          loMag: lo,
+          highOffset: hi,
+          lowOffset: -lo,
+          highStr: '+' + hi.toFixed(3),
+          lowStr: '-' + lo.toFixed(3)
+        };
+      }
+
       function getRecDurationMin() {
         const d = parseInt(el('recDuration').value, 10);
         return Number.isFinite(d) && d >= 2 ? Math.min(60, d) : 2;
+      }
+
+      function getRecOutDurationMin() {
+        const d = parseInt(el('recOutDuration').value, 10);
+        return Number.isFinite(d) && d >= 2 ? Math.min(60, d) : 2;
+      }
+
+      function getRecOutDelaySec() {
+        const raw = String(el('recOutDelaySec').value || '').trim();
+        const d = raw === '' ? 30 : Number(raw);
+        return Number.isFinite(d) ? Math.max(0, Math.min(600, Math.round(d))) : 30;
+      }
+
+      function getRecOutSplits() {
+        const d = parseInt(el('recOutSplits').value, 10);
+        return Number.isFinite(d) && d >= 1 ? Math.min(5, d) : 2;
       }
 
       function log(msg) {
@@ -351,7 +416,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           : 'Live Signal Matrix (Differs + Accumulator)';
         el('reasonText').textContent =
           'Main: ' + (mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator') +
-          ' · Loss Recovery: Vol 25 Ends Between (calm-market gated, loss-only sizing)';
+          ' · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)';
       }
 
       el('modePaper').onclick = () => { if (!running) { mode = 'paper'; syncUiControls(); } };
@@ -390,6 +455,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         if (sym === 'R_25') {
           r25TickSeq++;
           calmStreak = 0;
+          outsideTrendStreak = 0;
           r25HistorySynced = true;
         }
       }
@@ -407,8 +473,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           if (activeRecoveryTrade) {
             activeRecoveryTrade.spot = quote;
             if (!activeRecoveryTrade.statusText.startsWith('Live P/L')) {
-              const inside = quote < activeRecoveryTrade.highLevel && quote > activeRecoveryTrade.lowLevel;
-              activeRecoveryTrade.statusText = inside ? 'Inside barrier zone' : 'Outside barrier zone';
+              const outside = quote > activeRecoveryTrade.highLevel || quote < activeRecoveryTrade.lowLevel;
+              if (activeRecoveryTrade.contractType === 'UPORDOWN') {
+                activeRecoveryTrade.statusText = outside ? 'Barrier touched — Settling win' : 'Tracking breakout trend';
+              } else {
+                activeRecoveryTrade.statusText = outside ? 'Outside barrier zone' : 'Inside barrier zone';
+              }
             }
           }
         }
@@ -533,12 +603,24 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           return;
         }
         panel.style.display = 'block';
+        const titleEl = el('recTitle');
         if (!activeRecoveryTrade) {
+          if (titleEl) titleEl.textContent = 'Vol 25 Dual-Regime Recovery (R_25)';
           el('recWaitText').textContent = 'Target: $' + state.lossPool.toFixed(2);
-          const msg = recoveryGateText || ('Scanning calm R_25 regime to recover $' + state.lossPool.toFixed(2) + ' loss...');
+          const msg = recoveryGateText || ('Scanning R_25 calm/trending regime to recover $' + state.lossPool.toFixed(2) + ' loss...');
           el('recBody').innerHTML = '<tr><td colspan="5" style="color:var(--muted);">' + msg + '</td></tr>';
           return;
         }
+        const isOut = activeRecoveryTrade.contractType === 'UPORDOWN';
+        const splitPart = activeRecoveryTrade.splitInfo ? (' · ' + activeRecoveryTrade.splitInfo) : '';
+        if (titleEl) {
+          titleEl.textContent = isOut
+            ? 'Vol 25 Goes Outside Recovery (R_25' + splitPart + ')'
+            : 'Vol 25 Ends Between Recovery (R_25)';
+        }
+        const contractText = isOut
+          ? 'Goes Outside (UPORDOWN' + splitPart + ')'
+          : 'Ends Between (EXPIRYRANGE)';
         const remSec = Math.max(0, Math.ceil((activeRecoveryTrade.endTime - Date.now()) / 1000));
         const remTxt = Math.floor(remSec / 60) + 'm ' + String(remSec % 60).padStart(2, '0') + 's left';
         el('recWaitText').textContent = remTxt;
@@ -551,7 +633,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             '<td class="mono">' + remTxt + '</td>' +
           '</tr>' +
           '<tr>' +
-            '<td>Ends Between (EXPIRYRANGE)</td>' +
+            '<td>' + contractText + '</td>' +
             '<td class="num mono">$' + activeRecoveryTrade.stake.toFixed(2) + ' → $' + activeRecoveryTrade.payout.toFixed(2) + '</td>' +
             '<td class="num mono">' + activeRecoveryTrade.lowLevel.toFixed(3) + ' (' + activeRecoveryTrade.lowStr + ')</td>' +
             '<td class="num mono">' + activeRecoveryTrade.highLevel.toFixed(3) + ' (' + activeRecoveryTrade.highStr + ')</td>' +
@@ -798,16 +880,25 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
           if (profit >= 0) {
             state.lossPool = Math.max(0, r2(state.lossPool - profit));
-            if (state.lossPool === 0) state.step = 0;
+            if (state.lossPool === 0) {
+              state.step = 0;
+              recoveryWaitStartedAt = 0;
+              outsideSplitRemaining = getRecOutSplits();
+            }
             state.avoidSymbol = null;
             state.cooldownUntil = Date.now() + 3000;
             log('WIN ' + candidate.def.label + ' (' + candidate.target + ') +$' + profit.toFixed(2));
           } else {
             state.avoidSymbol = candidate.def.symbol;
+            const wasZero = state.lossPool === 0;
             state.lossPool = r2(state.lossPool + Math.abs(profit));
             state.step = Math.max(1, state.step + 1);
+            if (wasZero || !recoveryWaitStartedAt) recoveryWaitStartedAt = Date.now();
+            outsideSplitRemaining = getRecOutSplits();
+            calmStreak = 0;
+            outsideTrendStreak = 0;
             state.cooldownUntil = Date.now() + 3000;
-            log('LOSS ' + candidate.def.label + ' -$' + Math.abs(profit).toFixed(2) + ' -> Switching to Vol 25 Ends Between recovery (pool $' + state.lossPool.toFixed(2) + ')');
+            log('LOSS ' + candidate.def.label + ' -$' + Math.abs(profit).toFixed(2) + ' -> Switching to Vol 25 recovery (pool $' + state.lossPool.toFixed(2) + ')');
           }
           renderKpis();
 
@@ -832,10 +923,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         }
       }
 
-      function assessR25RecoveryRegime(minBarrier, durMin) {
+      function assessR25RecoveryRegime(minBarrier, durMin, peekOnly) {
         const prices = buffers['R_25'].prices;
-        const isNewTick = r25TickSeq !== lastAssessedR25Seq;
-        lastAssessedR25Seq = r25TickSeq;
+        const isNewTick = !peekOnly && r25TickSeq !== lastAssessedR25Seq;
+        if (!peekOnly) lastAssessedR25Seq = r25TickSeq;
 
         if (prices.length < 180) {
           calmStreak = 0;
@@ -921,6 +1012,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const drift6 = Math.abs(p[m - 1] - p[m - 7]);
         const s60 = p.slice(-60);
         const center60 = Math.abs(p[m - 1] - (Math.max.apply(null, s60) + Math.min.apply(null, s60)) / 2);
+        const s120 = p.slice(-120);
+        const center120 = Math.abs(p[m - 1] - (Math.max.apply(null, s120) + Math.min.apply(null, s120)) / 2);
+        const meanDev180 = Math.abs(p[m - 1] - sma(180));
 
         const metrics = 'VR20 ' + vr20.toFixed(2) + ' · ER60 ' + er60.toFixed(2) + ' · Span ' + sp60.toFixed(2) + ' · Hit ' + Math.round(pwr * 100) + '%';
 
@@ -956,9 +1050,17 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           calmStreak = 0;
           return { ok: false, tag: 'pwr', summary: 'Waiting recent range stability (Hit ' + Math.round(pwr * 100) + '% < 91%) · ' + metrics };
         }
-        if (center60 > minBarrier * 0.28) {
+        if (meanDev180 > minBarrier * 0.45) {
           calmStreak = 0;
-          return { ok: false, tag: 'edge', summary: 'Waiting mid-range centering (offset ' + center60.toFixed(2) + ') · ' + metrics };
+          return { ok: false, tag: 'overext', summary: 'Blocked macro overextension (dev ' + meanDev180.toFixed(2) + ') · ' + metrics };
+        }
+        if (center60 > minBarrier * 0.28 || center120 > minBarrier * 0.425) {
+          calmStreak = 0;
+          return { ok: false, tag: 'edge', summary: 'Waiting range centering (' + center60.toFixed(2) + '/' + center120.toFixed(2) + ') · ' + metrics };
+        }
+
+        if (peekOnly) {
+          return { ok: true, tag: 'calm', summary: 'Quiet range verified (' + metrics + ')' };
         }
 
         if (isNewTick) calmStreak++;
@@ -967,6 +1069,110 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         }
 
         return { ok: true, tag: 'calm', summary: 'Quiet range locked (2/2 · ' + metrics + ')' };
+      }
+
+      function assessR25TrendOutsideRegime(hiOut, loOut, durMin, peekOnly) {
+        const prices = buffers['R_25'].prices;
+        const isNewTick = !peekOnly && r25TickSeq !== lastAssessedOutSeq;
+        if (!peekOnly) lastAssessedOutSeq = r25TickSeq;
+
+        if (prices.length < 180) {
+          outsideTrendStreak = 0;
+          return {
+            ok: false,
+            tag: 'out_warmup',
+            summary: 'Loading R_25 trend history (' + prices.length + '/180 ticks)'
+          };
+        }
+
+        const p = prices.slice(-300);
+        const m = p.length;
+        const d = [];
+        for (let i = 1; i < m; i++) d.push(Math.abs(p[i] - p[i - 1]));
+
+        const er = (w) => {
+          const win = Math.min(w, m - 1);
+          const path = d.slice(-win).reduce((a, c) => a + c, 0);
+          return path > 0 ? Math.abs(p[m - 1] - p[m - 1 - win]) / path : 1;
+        };
+        const span = (w) => {
+          const sl = p.slice(-Math.min(w, m));
+          return Math.max.apply(null, sl) - Math.min.apply(null, sl);
+        };
+        const r1 = [];
+        for (let k = m - 120; k < m; k++) r1.push(p[k] - p[k - 1]);
+        const v1 = r1.reduce((a, c) => a + c * c, 0) / r1.length || 1e-6;
+        const vr = (q, winLen) => {
+          const rq = [];
+          const start = Math.max(q, m - winLen);
+          for (let k = start; k < m; k++) rq.push(p[k] - p[k - q]);
+          const vq = rq.reduce((a, c) => a + c * c, 0) / (rq.length || 1);
+          return vq / (q * v1);
+        };
+        const rms = (w) => {
+          const sl = d.slice(-Math.min(w, d.length));
+          return Math.sqrt(sl.reduce((a, c) => a + c * c, 0) / (sl.length || 1));
+        };
+
+        const horizonTicks = Math.min(150, Math.max(30, Math.round((durMin || 2) * 30)));
+        let ow = 0;
+        let on = 0;
+        const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+        for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
+          on++;
+          let touched = false;
+          for (let j = k + 1; j <= k + horizonTicks; j++) {
+            if (p[j] > p[k] + hiOut || p[j] < p[k] - loOut) {
+              touched = true;
+              break;
+            }
+          }
+          if (touched) ow++;
+        }
+        const owr = on > 0 ? ow / on : 0;
+
+        const maxB = Math.max(hiOut, loOut);
+        const rms20 = rms(20);
+        const rms60 = rms(60);
+        const vr10 = vr(10, 120);
+        const vr20 = vr(20, 150);
+        const er30 = er(30);
+        const er60 = er(60);
+        const sp60 = span(60);
+
+        const metrics = 'VR20 ' + vr20.toFixed(2) + ' · ER ' + er30.toFixed(2) + '/' + er60.toFixed(2) + ' · RMS ' + rms20.toFixed(3) + ' · Touch ' + Math.round(owr * 100) + '%';
+
+        if (rms20 < maxB * 0.188 || rms60 < maxB * 0.155) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_slow', summary: 'Waiting faster breakout velocity (' + metrics + ')' };
+        }
+        if (vr10 < 1.30 || vr20 < 1.30) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_vr', summary: 'Waiting trend continuation VR >= 1.30 (' + metrics + ')' };
+        }
+        if (er30 < 0.35 || er60 < 0.22) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_er', summary: 'Waiting sustained directional trend (' + metrics + ')' };
+        }
+        if (sp60 < maxB * 1.75) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_span', summary: 'Waiting wider breakout expansion (' + metrics + ')' };
+        }
+        if (owr < 0.95) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_hit', summary: 'Waiting >=95% outside touch rate (' + metrics + ')' };
+        }
+
+        if (peekOnly) {
+          return { ok: true, tag: 'trend', summary: 'Trend breakout verified (' + metrics + ')' };
+        }
+
+        if (isNewTick) outsideTrendStreak++;
+        if (outsideTrendStreak < 2) {
+          return { ok: false, tag: 'out_confirm', summary: 'Confirming trend breakout (' + outsideTrendStreak + '/2) · ' + metrics };
+        }
+
+        return { ok: true, tag: 'trend', summary: 'Trend breakout locked (2/2 · ' + metrics + ')' };
       }
 
       function waitRecoveryEnd(endTime) {
@@ -982,6 +1188,40 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         });
       }
 
+      function waitOutsideRecoveryEnd(endTime, highLevel, lowLevel) {
+        return new Promise((resolve, reject) => {
+          let done = false;
+          const cleanup = () => {
+            clearInterval(chk);
+            const idx = waiters.indexOf(onTick);
+            if (idx >= 0) waiters.splice(idx, 1);
+          };
+          const onTick = (sym, q) => {
+            if (done || sym !== 'R_25') return;
+            if (q > highLevel || q < lowLevel) {
+              done = true;
+              cleanup();
+              resolve(true);
+            }
+          };
+          const chk = setInterval(() => {
+            if (done) return;
+            if (!running) {
+              done = true;
+              cleanup();
+              reject(new Error('Stopped'));
+              return;
+            }
+            if (Date.now() >= endTime) {
+              done = true;
+              cleanup();
+              resolve(false);
+            }
+          }, 250);
+          waiters.push(onTick);
+        });
+      }
+
       function waitContractSettlement(cid, timeoutMs) {
         return new Promise((resolve, reject) => {
           const activeWs = ws;
@@ -992,7 +1232,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             clearInterval(sp);
             activeWs.removeEventListener('message', handler);
           };
-          const t = setTimeout(() => { if (!done) { done = true; cleanup(); reject(new Error('EXPIRYRANGE settlement timeout')); } }, timeoutMs);
+          const t = setTimeout(() => { if (!done) { done = true; cleanup(); reject(new Error('Recovery settlement timeout')); } }, timeoutMs);
           const sp = setInterval(() => { if (!running && !done) { done = true; cleanup(); reject(new Error('Stopped')); } }, 350);
           const handler = (ev) => {
             if (!running) return;
@@ -1034,22 +1274,61 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           return;
         }
 
-        const durMin = getRecDurationMin();
-        const bar = parseBarriers();
-        const minBarrier = Math.min(bar.hiMag, bar.loMag);
-        const regime = assessR25RecoveryRegime(minBarrier, durMin);
-        recoveryGateText = regime.summary;
-        if (!regime.ok) {
-          if (lastGateLogTag !== regime.tag) {
-            lastGateLogTag = regime.tag;
-            log(regime.summary);
+        if (!recoveryWaitStartedAt) recoveryWaitStartedAt = Date.now();
+
+        const durBetweenMin = getRecDurationMin();
+        const barBetween = parseBarriers();
+        const minBetween = Math.min(barBetween.hiMag, barBetween.loMag);
+
+        const outEnabled = Boolean(el('recOutEnabled') && el('recOutEnabled').checked);
+        const outDelayMs = getRecOutDelaySec() * 1000;
+        const durOutMin = getRecOutDurationMin();
+        const barOut = parseOutsideBarriers();
+        const splitsTotal = getRecOutSplits();
+
+        const quietRegime = assessR25RecoveryRegime(minBetween, durBetweenMin);
+        let selectedContract = quietRegime.ok ? 'EXPIRYRANGE' : null;
+        let activeRegime = quietRegime;
+
+        if (!selectedContract && outEnabled) {
+          const waitedMs = Date.now() - recoveryWaitStartedAt;
+          const trendRegime = assessR25TrendOutsideRegime(barOut.hiMag, barOut.loMag, durOutMin);
+          if (waitedMs >= outDelayMs) {
+            if (trendRegime.ok) {
+              selectedContract = 'UPORDOWN';
+              activeRegime = trendRegime;
+            } else {
+              const sLeft = Math.max(1, Math.min(splitsTotal, outsideSplitRemaining || splitsTotal));
+              recoveryGateText = 'Calm: ' + quietRegime.summary + ' | Trend (' + sLeft + '/' + splitsTotal + ' split): ' + trendRegime.summary;
+            }
+          } else {
+            const remSec = Math.ceil((outDelayMs - waitedMs) / 1000);
+            recoveryGateText = quietRegime.summary + ' · Goes Outside fallback in ' + remSec + 's';
+          }
+        } else {
+          recoveryGateText = quietRegime.summary;
+        }
+
+        if (!selectedContract) {
+          if (lastGateLogTag !== activeRegime.tag) {
+            lastGateLogTag = activeRegime.tag;
+            log(recoveryGateText);
           }
           renderRecoveryMonitor();
           return;
         }
         lastGateLogTag = '';
         calmStreak = 0;
+        outsideTrendStreak = 0;
 
+        const isOutside = selectedContract === 'UPORDOWN';
+        const durMin = isOutside ? durOutMin : durBetweenMin;
+        const bar = isOutside ? barOut : barBetween;
+        const splitLeft = isOutside ? Math.max(1, Math.min(splitsTotal, outsideSplitRemaining || splitsTotal)) : 1;
+        const splitIdx = isOutside ? Math.max(1, splitsTotal - splitLeft + 1) : 1;
+        const splitLabel = isOutside && splitsTotal > 1 ? ('Split ' + splitIdx + '/' + splitsTotal) : '';
+        const targetPoolAmount = isOutside && splitLeft > 1 ? r2(state.lossPool / splitLeft) : state.lossPool;
+        const contractLabel = isOutside ? 'Goes Outside' : 'Ends Between';
         const roundNum = state.recRounds + 1;
         const stepUsed = Math.max(1, state.step);
 
@@ -1060,8 +1339,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           let expectedPayout = 0;
 
           if (mode === 'paper') {
-            const paperYield = 0.18;
-            usedStake = calcRecoveryStake(state.lossPool, paperYield, remainingRisk);
+            const paperYield = isOutside ? 0.08 : 0.18;
+            usedStake = calcRecoveryStake(targetPoolAmount, paperYield, remainingRisk);
             if (usedStake < 0.35) {
               log('Remaining Stop Loss below $0.35 minimum stake. Engine stopped.');
               stopSession(0);
@@ -1074,25 +1353,33 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const lowLevel = Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
-              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYRANGE',
+              status: 'OPEN', symbol: 'R_25', contractType: selectedContract,
+              splitInfo: splitLabel,
               spot: entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
               stake: usedStake, payout: expectedPayout,
-              endTime: endTime, statusText: 'Inside barrier zone'
+              endTime: endTime,
+              statusText: isOutside ? 'Tracking breakout trend' : 'Inside barrier zone'
             };
             renderKpis();
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] [PAPER] ' + regime.summary + ' -> R_25 Ends Between ($' + usedStake.toFixed(2) + ', ' + bar.lowStr + '/' + bar.highStr + ', ' + durMin + 'm)');
+            const splitTag = splitLabel ? (' (' + splitLabel + ' · Target $' + targetPoolAmount.toFixed(2) + ')') : '';
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + splitTag + '] [PAPER] ' + activeRegime.summary + ' -> R_25 ' + contractLabel + ' ($' + usedStake.toFixed(2) + ', ' + bar.lowStr + '/' + bar.highStr + ', ' + durMin + 'm)');
 
-            const exitSpot = await waitRecoveryEnd(endTime);
-            const won = exitSpot < highLevel && exitSpot > lowLevel;
+            let won = false;
+            if (isOutside) {
+              won = await waitOutsideRecoveryEnd(endTime, highLevel, lowLevel);
+            } else {
+              const exitSpot = await waitRecoveryEnd(endTime);
+              won = exitSpot < highLevel && exitSpot > lowLevel;
+            }
             profit = won ? r2(usedStake * paperYield) : -usedStake;
           } else {
             const symKey = isPat ? 'underlying_symbol' : 'symbol';
             const altKey = isPat ? 'symbol' : 'underlying_symbol';
             const makePayload = (key, amt) => {
               const p = {
-                proposal: 1, amount: amt, basis: 'stake', contract_type: 'EXPIRYRANGE',
+                proposal: 1, amount: amt, basis: 'stake', contract_type: selectedContract,
                 currency: state.currency, duration: durMin, duration_unit: 'm',
                 barrier: bar.highStr, barrier2: bar.lowStr
               };
@@ -1113,36 +1400,36 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
             const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
             let prop = await fetchProposal(probeStake);
-            if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Vol 25 Ends Between (EXPIRYRANGE) proposal unavailable');
+            if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Vol 25 ' + contractLabel + ' (' + selectedContract + ') proposal unavailable');
 
             const probeAsk = Number(prop.proposal.ask_price || probeStake);
             const probePayout = Number(prop.proposal.payout || 0);
             const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
             if (!(yieldRate > 0.01)) {
-              throw new Error('EXPIRYRANGE payout too low (' + (yieldRate * 100).toFixed(1) + '%)');
+              throw new Error(selectedContract + ' payout too low (' + (yieldRate * 100).toFixed(1) + '%)');
             }
 
-            usedStake = calcRecoveryStake(state.lossPool, yieldRate, remainingRisk);
+            usedStake = calcRecoveryStake(targetPoolAmount, yieldRate, remainingRisk);
             if (usedStake < 0.35) throw new Error('Remaining Stop Loss below $0.35 minimum stake');
 
             if (Math.abs(usedStake - probeStake) >= 0.01) {
               prop = await fetchProposal(usedStake);
-              if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Recovery EXPIRYRANGE proposal unavailable');
+              if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Recovery ' + selectedContract + ' proposal unavailable');
 
               const ask2 = Number(prop.proposal.ask_price || usedStake);
               const pay2 = Number(prop.proposal.payout || 0);
               const yield2 = ask2 > 0 ? (pay2 - ask2) / ask2 : 0;
               const net2 = r2(pay2 - ask2);
-              if (yield2 > 0.01 && net2 < state.lossPool && usedStake < remainingRisk) {
-                let refinedStake = calcRecoveryStake(state.lossPool, yield2, remainingRisk);
+              if (yield2 > 0.01 && net2 < targetPoolAmount && usedStake < remainingRisk) {
+                let refinedStake = calcRecoveryStake(targetPoolAmount, yield2, remainingRisk);
                 if (refinedStake <= usedStake) {
-                  const extra = Math.max(0.01, Math.ceil(((state.lossPool - net2) / yield2) * 100) / 100);
+                  const extra = Math.max(0.01, Math.ceil(((targetPoolAmount - net2) / yield2) * 100) / 100);
                   refinedStake = r2(Math.min(remainingRisk, usedStake + extra));
                 }
                 if (Math.abs(refinedStake - usedStake) >= 0.01) {
                   usedStake = refinedStake;
                   prop = await fetchProposal(usedStake);
-                  if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined EXPIRYRANGE proposal unavailable');
+                  if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined ' + selectedContract + ' proposal unavailable');
                 }
               }
             }
@@ -1153,11 +1440,20 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               throw new Error('Quoted stake ($' + quotedAsk.toFixed(2) + ') exceeds remaining Stop Loss ($' + remainingRisk.toFixed(2) + ')');
             }
 
+            const preBuyCheck = isOutside
+              ? assessR25TrendOutsideRegime(barOut.hiMag, barOut.loMag, durOutMin, true)
+              : assessR25RecoveryRegime(minBetween, durBetweenMin, true);
+            if (!preBuyCheck.ok) {
+              recoveryGateText = preBuyCheck.summary;
+              throw new Error('Market shifted before buy (' + preBuyCheck.summary + ')');
+            }
+
             const pctStr = quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + regime.summary + ' -> R_25 EXPIRYRANGE $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
+            const splitTag = splitLabel ? (' · ' + splitLabel) : '';
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + splitTag + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
 
             const buyRes = await sendRpc({ buy: prop.proposal.id, price: quotedAsk });
-            if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error('EXPIRYRANGE buy failed');
+            if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error(selectedContract + ' buy failed');
             usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
 
             const propSpot = Number(prop.proposal.spot);
@@ -1169,7 +1465,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const lowLevel = Number.isFinite(detLo) && detLo > 0 ? detLo : Number((entrySpot + bar.lowOffset).toFixed(r25.def.pip));
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
-              status: 'OPEN', symbol: 'R_25', contractType: 'EXPIRYRANGE',
+              status: 'OPEN', symbol: 'R_25', contractType: selectedContract,
+              splitInfo: splitLabel,
               spot: r25.prices[r25.prices.length - 1] || entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
@@ -1190,25 +1487,34 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           state.pnl = r2(state.pnl + profit);
           state.balance = r2(state.balance + profit);
 
-          addLedger({ label: 'Vol 25', target: 'Ends Between (' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)', stake: usedStake, profit: profit, step: stepUsed });
+          const ledgerSuffix = splitLabel ? (' · ' + splitLabel) : '';
+          addLedger({ label: 'Vol 25', target: contractLabel + ' (' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm' + ledgerSuffix + ')', stake: usedStake, profit: profit, step: stepUsed });
 
           if (profit >= 0) {
             state.lossPool = Math.max(0, r2(state.lossPool - profit));
             calmStreak = 0;
+            outsideTrendStreak = 0;
             if (state.lossPool === 0) {
               state.step = 0;
+              recoveryWaitStartedAt = 0;
+              outsideSplitRemaining = splitsTotal;
               recoveryGateText = '';
               log('Recovery #' + roundNum + ' WIN (+$' + profit.toFixed(2) + ') -> Loss cleared! Returning to Main Strategy.');
             } else {
-              log('Recovery #' + roundNum + ' PARTIAL (+$' + profit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2));
+              if (isOutside) {
+                outsideSplitRemaining = Math.max(1, splitLeft - 1);
+              }
+              log('Recovery #' + roundNum + ' PARTIAL (+$' + profit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2) + (isOutside ? (' (Split next ' + outsideSplitRemaining + ' left)') : ''));
             }
             state.cooldownUntil = Date.now() + 3000;
           } else {
             state.lossPool = r2(state.lossPool + Math.abs(profit));
             state.step = stepUsed + 1;
             calmStreak = 0;
-            state.cooldownUntil = Date.now() + 45000;
-            log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(profit).toFixed(2) + ') -> Pool $' + state.lossPool.toFixed(2) + ' (S' + state.step + ') · Cooling 45s for calm range');
+            outsideTrendStreak = 0;
+            outsideSplitRemaining = splitsTotal;
+            state.cooldownUntil = Date.now() + (isOutside ? 30000 : 45000);
+            log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(profit).toFixed(2) + ') -> Pool $' + state.lossPool.toFixed(2) + ' (S' + state.step + ') · Cooling ' + (isOutside ? 30 : 45) + 's');
           }
 
           renderKpis();
@@ -1267,6 +1573,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         connecting = true;
         r25HistorySynced = false;
         calmStreak = 0;
+        outsideTrendStreak = 0;
         clearTransport();
         try {
           if (mode === 'live') {
@@ -1389,6 +1696,11 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         recoveryGateText = '';
         lastGateLogTag = '';
         calmStreak = 0;
+        outsideTrendStreak = 0;
+        lastAssessedR25Seq = -1;
+        lastAssessedOutSeq = -1;
+        recoveryWaitStartedAt = state.lossPool > 0 ? Date.now() : 0;
+        outsideSplitRemaining = getRecOutSplits();
         r25HistorySynced = false;
         MARKETS.forEach((m) => {
           buffers[m.symbol].prices = [];
@@ -1420,6 +1732,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               recoveryGateText = '';
               lastGateLogTag = '';
               calmStreak = 0;
+              outsideTrendStreak = 0;
+              recoveryWaitStartedAt = 0;
+              outsideSplitRemaining = getRecOutSplits();
               const pick = rows.find((r) => r.contract && r.def.symbol !== state.avoidSymbol) || rows.find((r) => r.contract);
               if (pick) void runOneCycle(pick);
             }
@@ -1437,6 +1752,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         recoveryGateText = '';
         lastGateLogTag = '';
         calmStreak = 0;
+        outsideTrendStreak = 0;
         if (worker) { worker.postMessage('stop'); worker.terminate(); worker = null; }
         clearTransport();
         while (waiters.length) waiters.pop();
@@ -1456,6 +1772,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           tpCooldownTimer = setTimeout(() => {
             clearTpCooldown();
             state.pnl = 0; state.lossPool = 0; state.step = 0; state.recRounds = 0;
+            recoveryWaitStartedAt = 0;
+            outsideSplitRemaining = getRecOutSplits();
             state.avoidSymbol = null; state.cooldownUntil = 0;
             if (mode === 'paper') state.balance = 1000;
             renderKpis();
@@ -1481,6 +1799,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         recoveryGateText = '';
         lastGateLogTag = '';
         calmStreak = 0;
+        outsideTrendStreak = 0;
+        recoveryWaitStartedAt = 0;
+        outsideSplitRemaining = getRecOutSplits();
         state.avoidSymbol = null; state.cooldownUntil = 0;
         if (mode === 'paper') state.balance = 1000;
         el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';
