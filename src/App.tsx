@@ -29,10 +29,14 @@ interface ActiveRecoveryPair {
   symbol: string;
   spot: number;
   entrySpot: number;
-  highLevel: number;
-  lowLevel: number;
-  highStr: string;
-  lowStr: string;
+  rangeHighLevel: number;
+  rangeLowLevel: number;
+  missHighLevel: number;
+  missLowLevel: number;
+  rangeHighStr: string;
+  rangeLowStr: string;
+  missHighStr: string;
+  missLowStr: string;
   stakeRange: number;
   stakeMiss: number;
   endTime: number;
@@ -95,8 +99,10 @@ interface PublicBotState {
     sl: number;
     tpCooldownMinutes: number;
     recoveryDurationMin: number;
-    recoveryHighBarrier: number;
-    recoveryLowBarrier: number;
+    recoveryRangeHighBarrier: number;
+    recoveryRangeLowBarrier: number;
+    recoveryMissHighBarrier: number;
+    recoveryMissLowBarrier: number;
     schedule: ScheduleConfig;
   };
 }
@@ -121,9 +127,9 @@ const COMMON_TIMEZONES = [
   'Asia/Singapore',
 ];
 
-function formatBarrierStr(val: string, sign: '+' | '-'): string {
+function formatBarrierStr(val: string, sign: '+' | '-', fallback: number): string {
   const num = parseFloat(String(val).replace(/[^\d.-]/g, ''));
-  const mag = Number.isFinite(num) && Math.abs(num) > 0 ? Math.abs(num) : sign === '+' ? 1.251 : 1.25;
+  const mag = Number.isFinite(num) && Math.abs(num) > 0 ? Math.abs(num) : fallback;
   return `${sign}${mag.toFixed(3)}`;
 }
 
@@ -201,8 +207,10 @@ export default function App() {
   const [slInput, setSlInput] = useState('15');
   const [tpCooldownInput, setTpCooldownInput] = useState('38');
   const [recDurationInput, setRecDurationInput] = useState('2');
-  const [recHighBarrierInput, setRecHighBarrierInput] = useState('+1.251');
-  const [recLowBarrierInput, setRecLowBarrierInput] = useState('-1.250');
+  const [recRangeHighInput, setRecRangeHighInput] = useState('+0.900');
+  const [recRangeLowInput, setRecRangeLowInput] = useState('-0.900');
+  const [recMissHighInput, setRecMissHighInput] = useState('+2.000');
+  const [recMissLowInput, setRecMissLowInput] = useState('-2.000');
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedStart, setSchedStart] = useState('08:00');
   const [schedStop, setSchedStop] = useState('22:00');
@@ -225,8 +233,10 @@ export default function App() {
       setSlInput(String(c.sl));
       setTpCooldownInput(String(c.tpCooldownMinutes ?? 38));
       setRecDurationInput(String(c.recoveryDurationMin ?? 2));
-      setRecHighBarrierInput(`+${Number(c.recoveryHighBarrier || 1.251).toFixed(3)}`);
-      setRecLowBarrierInput(`-${Number(c.recoveryLowBarrier || 1.25).toFixed(3)}`);
+      setRecRangeHighInput(`+${Number(c.recoveryRangeHighBarrier || 0.9).toFixed(3)}`);
+      setRecRangeLowInput(`-${Number(c.recoveryRangeLowBarrier || 0.9).toFixed(3)}`);
+      setRecMissHighInput(`+${Number(c.recoveryMissHighBarrier || 2.0).toFixed(3)}`);
+      setRecMissLowInput(`-${Number(c.recoveryMissLowBarrier || 2.0).toFixed(3)}`);
       setSchedEnabled(Boolean(c.schedule.enabled));
       setSchedStart(c.schedule.startTime || '08:00');
       setSchedStop(c.schedule.stopTime || '22:00');
@@ -390,8 +400,10 @@ export default function App() {
       1,
       Math.min(60, Math.round(Number(recDurationInput) || 2))
     ),
-    recoveryHighBarrier: formatBarrierStr(recHighBarrierInput, '+'),
-    recoveryLowBarrier: formatBarrierStr(recLowBarrierInput, '-'),
+    recoveryRangeHighBarrier: formatBarrierStr(recRangeHighInput, '+', 0.9),
+    recoveryRangeLowBarrier: formatBarrierStr(recRangeLowInput, '-', 0.9),
+    recoveryMissHighBarrier: formatBarrierStr(recMissHighInput, '+', 2.0),
+    recoveryMissLowBarrier: formatBarrierStr(recMissLowInput, '-', 2.0),
     schedule: {
       enabled: schedEnabled,
       startTime: schedStart,
@@ -1036,12 +1048,12 @@ export default function App() {
           </div>
 
           <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
-            <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
-              Recovery · Vol 25 Dual Range/Ends
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label htmlFor="recDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <span className="text-xs font-medium text-slate-800 dark:text-[#f8fafc]">
+                Recovery · Vol 25 Dual Range/Ends
+              </span>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="recDur" className="text-[11px] text-slate-500 dark:text-[#94a3b8] whitespace-nowrap">
                   Dur (min)
                 </label>
                 <input
@@ -1052,32 +1064,74 @@ export default function App() {
                   max="60"
                   value={recDurationInput}
                   onChange={(e) => setRecDurationInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                  className="w-14 bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1 text-xs text-right font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
                 />
               </div>
+            </div>
+
+            <div className="space-y-2.5">
               <div>
-                <label htmlFor="recHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  High (+)
-                </label>
-                <input
-                  id="recHigh"
-                  type="text"
-                  value={recHighBarrierInput}
-                  onChange={(e) => setRecHighBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
+                <div className="text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Stays Between (RANGE)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="recRangeHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      High (+)
+                    </label>
+                    <input
+                      id="recRangeHigh"
+                      type="text"
+                      value={recRangeHighInput}
+                      onChange={(e) => setRecRangeHighInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recRangeLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Low (-)
+                    </label>
+                    <input
+                      id="recRangeLow"
+                      type="text"
+                      value={recRangeLowInput}
+                      onChange={(e) => setRecRangeLowInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                </div>
               </div>
+
               <div>
-                <label htmlFor="recLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Low (-)
-                </label>
-                <input
-                  id="recLow"
-                  type="text"
-                  value={recLowBarrierInput}
-                  onChange={(e) => setRecLowBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
+                <div className="text-[11px] font-medium text-slate-500 dark:text-[#94a3b8] mb-1">
+                  Ends Outside (EXPIRYMISS)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="recMissHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      High (+)
+                    </label>
+                    <input
+                      id="recMissHigh"
+                      type="text"
+                      value={recMissHighInput}
+                      onChange={(e) => setRecMissHighInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recMissLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Low (-)
+                    </label>
+                    <input
+                      id="recMissLow"
+                      type="text"
+                      value={recMissLowInput}
+                      onChange={(e) => setRecMissLowInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1230,7 +1284,8 @@ export default function App() {
             <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">
               <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-1">TP / SL</div>
               <div className="text-xl font-semibold font-mono-tabular">
-                +${tpNumeric.toFixed(0)} / -${slNumeric.toFixed(0)}
+                +${tpNumeric % 1 === 0 ? tpNumeric.toFixed(0) : tpNumeric.toFixed(2)} / -$
+                {slNumeric % 1 === 0 ? slNumeric.toFixed(0) : slNumeric.toFixed(2)}
               </div>
             </div>
 
@@ -1283,22 +1338,30 @@ export default function App() {
                           <td className="py-2 px-2.5 text-right font-mono-tabular">
                             {activeRecoveryPair.spot.toFixed(3)} / {activeRecoveryPair.entrySpot.toFixed(3)}
                           </td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowLevel.toFixed(3)}</td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highLevel.toFixed(3)}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-400 dark:text-[#64748b]">—</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular text-slate-400 dark:text-[#64748b]">—</td>
                           <td className="py-2 px-2.5 font-mono-tabular">{recoveryCountdownText}</td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-[#1e293b]">
                           <td className="py-2 px-2.5">Leg 1 · Stays Between (RANGE)</td>
                           <td className="py-2 px-2.5 text-right font-mono-tabular">${activeRecoveryPair.stakeRange.toFixed(2)}</td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowStr}</td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highStr}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">
+                            {activeRecoveryPair.rangeLowLevel.toFixed(3)} ({activeRecoveryPair.rangeLowStr})
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">
+                            {activeRecoveryPair.rangeHighLevel.toFixed(3)} ({activeRecoveryPair.rangeHighStr})
+                          </td>
                           <td className="py-2 px-2.5 font-mono-tabular">{activeRecoveryPair.rangeText}</td>
                         </tr>
                         <tr className="border-b border-slate-200 dark:border-[#1e293b]">
                           <td className="py-2 px-2.5">Leg 2 · Ends Outside (EXPIRYMISS)</td>
                           <td className="py-2 px-2.5 text-right font-mono-tabular">${activeRecoveryPair.stakeMiss.toFixed(2)}</td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.lowStr}</td>
-                          <td className="py-2 px-2.5 text-right font-mono-tabular">{activeRecoveryPair.highStr}</td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">
+                            {activeRecoveryPair.missLowLevel.toFixed(3)} ({activeRecoveryPair.missLowStr})
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono-tabular">
+                            {activeRecoveryPair.missHighLevel.toFixed(3)} ({activeRecoveryPair.missHighStr})
+                          </td>
                           <td className="py-2 px-2.5 font-mono-tabular">{activeRecoveryPair.missText}</td>
                         </tr>
                       </>

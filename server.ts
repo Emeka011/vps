@@ -42,8 +42,10 @@ interface BotConfig {
   sl: number;
   tpCooldownMinutes: number;
   recoveryDurationMin: number;
-  recoveryHighBarrier: number;
-  recoveryLowBarrier: number;
+  recoveryRangeHighBarrier: number;
+  recoveryRangeLowBarrier: number;
+  recoveryMissHighBarrier: number;
+  recoveryMissLowBarrier: number;
   schedule: ScheduleConfig;
 }
 
@@ -52,10 +54,14 @@ interface ActiveRecoveryPair {
   symbol: string;
   spot: number;
   entrySpot: number;
-  highLevel: number;
-  lowLevel: number;
-  highStr: string;
-  lowStr: string;
+  rangeHighLevel: number;
+  rangeLowLevel: number;
+  missHighLevel: number;
+  missLowLevel: number;
+  rangeHighStr: string;
+  rangeLowStr: string;
+  missHighStr: string;
+  missLowStr: string;
   stakeRange: number;
   stakeMiss: number;
   endTime: number;
@@ -267,7 +273,7 @@ function calcDualRecoveryStakes(
 
   if (lossPool > 0) {
     const targetNet = Math.min(lossPool, r2(maxPair * pairNetYield));
-    for (let guard = 0; guard < 40; guard++) {
+    for (let guard = 0; guard < 500; guard++) {
       const total = r2(sRange + sMiss);
       const netR = r2(sRange * multRange - total);
       const netM = r2(sMiss * multMiss - total);
@@ -425,8 +431,10 @@ function loadInitialConfig(): BotConfig {
         ? Math.max(0, Math.round(Number(process.env.BOT_TP_COOLDOWN_MINUTES) || 0))
         : 38,
     recoveryDurationMin: 2,
-    recoveryHighBarrier: 1.251,
-    recoveryLowBarrier: 1.25,
+    recoveryRangeHighBarrier: 0.9,
+    recoveryRangeLowBarrier: 0.9,
+    recoveryMissHighBarrier: 2.0,
+    recoveryMissLowBarrier: 2.0,
     schedule: {
       enabled: false,
       startTime: '08:00',
@@ -475,8 +483,22 @@ function loadInitialConfig(): BotConfig {
         typeof saved.recoveryDurationMin === 'number' && Number.isFinite(saved.recoveryDurationMin)
           ? Math.max(1, Math.min(60, Math.round(saved.recoveryDurationMin)))
           : defaults.recoveryDurationMin,
-      recoveryHighBarrier: parseBarrierMagnitude(saved.recoveryHighBarrier, defaults.recoveryHighBarrier),
-      recoveryLowBarrier: parseBarrierMagnitude(saved.recoveryLowBarrier, defaults.recoveryLowBarrier),
+      recoveryRangeHighBarrier: parseBarrierMagnitude(
+        saved.recoveryRangeHighBarrier,
+        defaults.recoveryRangeHighBarrier
+      ),
+      recoveryRangeLowBarrier: parseBarrierMagnitude(
+        saved.recoveryRangeLowBarrier,
+        defaults.recoveryRangeLowBarrier
+      ),
+      recoveryMissHighBarrier: parseBarrierMagnitude(
+        saved.recoveryMissHighBarrier,
+        defaults.recoveryMissHighBarrier
+      ),
+      recoveryMissLowBarrier: parseBarrierMagnitude(
+        saved.recoveryMissLowBarrier,
+        defaults.recoveryMissLowBarrier
+      ),
       schedule: {
         enabled: Boolean(saved.schedule?.enabled),
         startTime: isValidTimeHHMM(saved.schedule?.startTime) ? saved.schedule.startTime : '08:00',
@@ -507,8 +529,10 @@ function persistConfig(cfg: BotConfig): void {
     sl: cfg.sl,
     tpCooldownMinutes: cfg.tpCooldownMinutes,
     recoveryDurationMin: cfg.recoveryDurationMin,
-    recoveryHighBarrier: cfg.recoveryHighBarrier,
-    recoveryLowBarrier: cfg.recoveryLowBarrier,
+    recoveryRangeHighBarrier: cfg.recoveryRangeHighBarrier,
+    recoveryRangeLowBarrier: cfg.recoveryRangeLowBarrier,
+    recoveryMissHighBarrier: cfg.recoveryMissHighBarrier,
+    recoveryMissLowBarrier: cfg.recoveryMissLowBarrier,
     schedule: cfg.schedule,
   };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf8');
@@ -611,8 +635,10 @@ class CloudBotEngine {
         sl: this.config.sl,
         tpCooldownMinutes: this.config.tpCooldownMinutes,
         recoveryDurationMin: this.config.recoveryDurationMin,
-        recoveryHighBarrier: this.config.recoveryHighBarrier,
-        recoveryLowBarrier: this.config.recoveryLowBarrier,
+        recoveryRangeHighBarrier: this.config.recoveryRangeHighBarrier,
+        recoveryRangeLowBarrier: this.config.recoveryRangeLowBarrier,
+        recoveryMissHighBarrier: this.config.recoveryMissHighBarrier,
+        recoveryMissLowBarrier: this.config.recoveryMissLowBarrier,
         schedule: this.config.schedule,
       },
     };
@@ -692,16 +718,28 @@ class CloudBotEngine {
     if (typeof patch.recoveryDurationMin === 'number' && Number.isFinite(patch.recoveryDurationMin)) {
       this.config.recoveryDurationMin = Math.max(1, Math.min(60, Math.round(patch.recoveryDurationMin)));
     }
-    if (patch.recoveryHighBarrier !== undefined) {
-      this.config.recoveryHighBarrier = parseBarrierMagnitude(
-        patch.recoveryHighBarrier,
-        this.config.recoveryHighBarrier
+    if (patch.recoveryRangeHighBarrier !== undefined) {
+      this.config.recoveryRangeHighBarrier = parseBarrierMagnitude(
+        patch.recoveryRangeHighBarrier,
+        this.config.recoveryRangeHighBarrier
       );
     }
-    if (patch.recoveryLowBarrier !== undefined) {
-      this.config.recoveryLowBarrier = parseBarrierMagnitude(
-        patch.recoveryLowBarrier,
-        this.config.recoveryLowBarrier
+    if (patch.recoveryRangeLowBarrier !== undefined) {
+      this.config.recoveryRangeLowBarrier = parseBarrierMagnitude(
+        patch.recoveryRangeLowBarrier,
+        this.config.recoveryRangeLowBarrier
+      );
+    }
+    if (patch.recoveryMissHighBarrier !== undefined) {
+      this.config.recoveryMissHighBarrier = parseBarrierMagnitude(
+        patch.recoveryMissHighBarrier,
+        this.config.recoveryMissHighBarrier
+      );
+    }
+    if (patch.recoveryMissLowBarrier !== undefined) {
+      this.config.recoveryMissLowBarrier = parseBarrierMagnitude(
+        patch.recoveryMissLowBarrier,
+        this.config.recoveryMissLowBarrier
       );
     }
     if (patch.schedule && typeof patch.schedule === 'object') {
@@ -817,10 +855,27 @@ class CloudBotEngine {
     if (this.activeRecoveryPair && sym === 'R_25') {
       this.activeRecoveryPair.spot = quote;
       if (
-        quote >= this.activeRecoveryPair.highLevel ||
-        quote <= this.activeRecoveryPair.lowLevel
+        quote >= this.activeRecoveryPair.rangeHighLevel ||
+        quote <= this.activeRecoveryPair.rangeLowLevel
       ) {
         this.activeRecoveryPair.touchedOutside = true;
+      }
+      if (
+        !this.activeRecoveryPair.rangeText.startsWith('Live P/L') &&
+        !this.activeRecoveryPair.rangeText.startsWith('Opened #')
+      ) {
+        this.activeRecoveryPair.rangeText = this.activeRecoveryPair.touchedOutside
+          ? 'Touched barrier'
+          : 'Inside barrier';
+      }
+      if (
+        !this.activeRecoveryPair.missText.startsWith('Live P/L') &&
+        !this.activeRecoveryPair.missText.startsWith('Opened #')
+      ) {
+        const isOut =
+          quote > this.activeRecoveryPair.missHighLevel ||
+          quote < this.activeRecoveryPair.missLowLevel;
+        this.activeRecoveryPair.missText = isOut ? 'Currently outside' : 'Currently inside';
       }
     }
     this.waiters.slice().forEach((fn) => fn(sym, quote));
@@ -1514,12 +1569,18 @@ class CloudBotEngine {
     }
 
     const durMin = Math.max(1, Math.min(60, Math.round(this.config.recoveryDurationMin || 2)));
-    const hiMag = parseBarrierMagnitude(this.config.recoveryHighBarrier, 1.251);
-    const loMag = parseBarrierMagnitude(this.config.recoveryLowBarrier, 1.25);
-    const highOffset = hiMag;
-    const lowOffset = -loMag;
-    const highStr = `+${hiMag.toFixed(3)}`;
-    const lowStr = `-${loMag.toFixed(3)}`;
+    const rHiMag = parseBarrierMagnitude(this.config.recoveryRangeHighBarrier, 0.9);
+    const rLoMag = parseBarrierMagnitude(this.config.recoveryRangeLowBarrier, 0.9);
+    const mHiMag = parseBarrierMagnitude(this.config.recoveryMissHighBarrier, 2.0);
+    const mLoMag = parseBarrierMagnitude(this.config.recoveryMissLowBarrier, 2.0);
+    const rangeHighOffset = rHiMag;
+    const rangeLowOffset = -rLoMag;
+    const missHighOffset = mHiMag;
+    const missLowOffset = -mLoMag;
+    const rangeHighStr = `+${rHiMag.toFixed(3)}`;
+    const rangeLowStr = `-${rLoMag.toFixed(3)}`;
+    const missHighStr = `+${mHiMag.toFixed(3)}`;
+    const missLowStr = `-${mLoMag.toFixed(3)}`;
     const roundNum = this.recoveryRoundCount + 1;
     const stepUsed = Math.max(1, this.step);
 
@@ -1541,8 +1602,10 @@ class CloudBotEngine {
         usedStakeMiss = sizing.stakeMiss;
 
         const entrySpot = currentSpot;
-        const highLevel = Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
-        const lowLevel = Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
+        const rangeHighLevel = Number((entrySpot + rangeHighOffset).toFixed(r25Buf.def.pip));
+        const rangeLowLevel = Number((entrySpot + rangeLowOffset).toFixed(r25Buf.def.pip));
+        const missHighLevel = Number((entrySpot + missHighOffset).toFixed(r25Buf.def.pip));
+        const missLowLevel = Number((entrySpot + missLowOffset).toFixed(r25Buf.def.pip));
         const endTime = Date.now() + durMin * 60 * 1000;
 
         this.activeRecoveryPair = {
@@ -1550,10 +1613,14 @@ class CloudBotEngine {
           symbol: 'R_25',
           spot: entrySpot,
           entrySpot,
-          highLevel,
-          lowLevel,
-          highStr,
-          lowStr,
+          rangeHighLevel,
+          rangeLowLevel,
+          missHighLevel,
+          missLowLevel,
+          rangeHighStr,
+          rangeLowStr,
+          missHighStr,
+          missLowStr,
           stakeRange: usedStakeRange,
           stakeMiss: usedStakeMiss,
           endTime,
@@ -1563,13 +1630,13 @@ class CloudBotEngine {
         };
 
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] [PAPER] Opened R_25 RANGE ($${usedStakeRange.toFixed(2)}) + EXPIRYMISS ($${usedStakeMiss.toFixed(2)}) @ ${entrySpot.toFixed(r25Buf.def.pip)} (${lowStr} / ${highStr}, ${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] [PAPER] Opened R_25 RANGE ($${usedStakeRange.toFixed(2)}, ${rangeLowStr}/${rangeHighStr}) + EXPIRYMISS ($${usedStakeMiss.toFixed(2)}, ${missLowStr}/${missHighStr}) @ ${entrySpot.toFixed(r25Buf.def.pip)} (${durMin}m)`
         );
 
         const exitSpot = await this.waitRecoveryEnd(endTime);
         const touchedOutside = Boolean(this.activeRecoveryPair?.touchedOutside);
-        const rangeWon = !touchedOutside && exitSpot < highLevel && exitSpot > lowLevel;
-        const missWon = exitSpot > highLevel || exitSpot < lowLevel;
+        const rangeWon = !touchedOutside && exitSpot < rangeHighLevel && exitSpot > rangeLowLevel;
+        const missWon = exitSpot > missHighLevel || exitSpot < missLowLevel;
         profitRange = rangeWon ? r2(usedStakeRange * 2.0) : -usedStakeRange;
         profitMiss = missWon ? r2(usedStakeMiss * 1.4) : -usedStakeMiss;
       } else {
@@ -1584,8 +1651,8 @@ class CloudBotEngine {
             currency: this.currency,
             duration: durMin,
             duration_unit: 'm',
-            barrier: highStr,
-            barrier2: lowStr,
+            barrier: contractType === 'RANGE' ? rangeHighStr : missHighStr,
+            barrier2: contractType === 'RANGE' ? rangeLowStr : missLowStr,
             [key]: 'R_25',
           };
           return p;
@@ -1632,7 +1699,6 @@ class CloudBotEngine {
           if (!propRange?.proposal?.id) throw new Error('Recovery RANGE proposal unavailable');
           if (!propMiss?.proposal?.id) throw new Error('Recovery EXPIRYMISS proposal unavailable');
 
-          // Refine once if actual live payout multipliers shifted at larger recovery stakes
           const askR2 = Number(propRange.proposal.ask_price || usedStakeRange);
           const payR2 = Number(propRange.proposal.payout || 0);
           const askM2 = Number(propMiss.proposal.ask_price || usedStakeMiss);
@@ -1681,7 +1747,7 @@ class CloudBotEngine {
         ).toFixed(2);
 
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] Proposals: RANGE $${usedStakeRange.toFixed(2)} (${finalMultRange}x) | EXPIRYMISS $${usedStakeMiss.toFixed(2)} (${finalMultMiss}x)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] Proposals: RANGE $${usedStakeRange.toFixed(2)} (${finalMultRange}x · ${rangeLowStr}/${rangeHighStr}) | EXPIRYMISS $${usedStakeMiss.toFixed(2)} (${finalMultMiss}x · ${missLowStr}/${missHighStr})`
         );
 
         const [buyRangeRes, buyMissRes] = await Promise.allSettled([
@@ -1701,8 +1767,10 @@ class CloudBotEngine {
         if (missOk) usedStakeMiss = r2(Number(buyMissRes.value.buy.buy_price || usedStakeMiss));
 
         const entrySpot = r25Buf.prices[r25Buf.prices.length - 1] || currentSpot;
-        const highLevel = Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
-        const lowLevel = Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
+        const rangeHighLevel = Number((entrySpot + rangeHighOffset).toFixed(r25Buf.def.pip));
+        const rangeLowLevel = Number((entrySpot + rangeLowOffset).toFixed(r25Buf.def.pip));
+        const missHighLevel = Number((entrySpot + missHighOffset).toFixed(r25Buf.def.pip));
+        const missLowLevel = Number((entrySpot + missLowOffset).toFixed(r25Buf.def.pip));
         const endTime = Date.now() + durMin * 60 * 1000;
 
         this.activeRecoveryPair = {
@@ -1710,10 +1778,14 @@ class CloudBotEngine {
           symbol: 'R_25',
           spot: entrySpot,
           entrySpot,
-          highLevel,
-          lowLevel,
-          highStr,
-          lowStr,
+          rangeHighLevel,
+          rangeLowLevel,
+          missHighLevel,
+          missLowLevel,
+          rangeHighStr,
+          rangeLowStr,
+          missHighStr,
+          missLowStr,
           stakeRange: rangeOk ? usedStakeRange : 0,
           stakeMiss: missOk ? usedStakeMiss : 0,
           endTime,
@@ -1764,7 +1836,7 @@ class CloudBotEngine {
           id: ++this.seqId,
           time: new Date().toLocaleTimeString(),
           label: 'Vol 25',
-          target: `Rec RANGE (${lowStr}/${highStr})`,
+          target: `Rec RANGE (${rangeLowStr}/${rangeHighStr})`,
           stake: usedStakeRange,
           profit: profitRange,
           step: stepUsed,
@@ -1775,7 +1847,7 @@ class CloudBotEngine {
           id: ++this.seqId,
           time: new Date().toLocaleTimeString(),
           label: 'Vol 25',
-          target: `Rec EXPIRYMISS (${lowStr}/${highStr})`,
+          target: `Rec EXPIRYMISS (${missLowStr}/${missHighStr})`,
           stake: usedStakeMiss,
           profit: profitMiss,
           step: stepUsed,
@@ -2079,8 +2151,10 @@ async function startServer() {
         body.recoveryDurationMin !== undefined
           ? Number(body.recoveryDurationMin)
           : undefined,
-      recoveryHighBarrier: body.recoveryHighBarrier,
-      recoveryLowBarrier: body.recoveryLowBarrier,
+      recoveryRangeHighBarrier: body.recoveryRangeHighBarrier,
+      recoveryRangeLowBarrier: body.recoveryRangeLowBarrier,
+      recoveryMissHighBarrier: body.recoveryMissHighBarrier,
+      recoveryMissLowBarrier: body.recoveryMissLowBarrier,
       schedule: body.schedule,
     });
     if (!result.ok) {
