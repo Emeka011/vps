@@ -42,32 +42,25 @@ interface BotConfig {
   sl: number;
   tpCooldownMinutes: number;
   recoveryDurationMin: number;
-  recoveryRangeHighBarrier: number;
-  recoveryRangeLowBarrier: number;
-  recoveryMissHighBarrier: number;
-  recoveryMissLowBarrier: number;
+  recoveryHighBarrier: number;
+  recoveryLowBarrier: number;
   schedule: ScheduleConfig;
 }
 
-interface ActiveRecoveryPair {
+interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
+  contractType: 'EXPIRYIN';
   spot: number;
   entrySpot: number;
-  rangeHighLevel: number;
-  rangeLowLevel: number;
-  missHighLevel: number;
-  missLowLevel: number;
-  rangeHighStr: string;
-  rangeLowStr: string;
-  missHighStr: string;
-  missLowStr: string;
-  stakeRange: number;
-  stakeMiss: number;
+  highLevel: number;
+  lowLevel: number;
+  highStr: string;
+  lowStr: string;
+  stake: number;
+  payout: number;
   endTime: number;
-  touchedOutside: boolean;
-  rangeText: string;
-  missText: string;
+  statusText: string;
 }
 
 interface MarketRow {
@@ -205,14 +198,6 @@ function calcStake(
   return r2(Math.min(targetStake, remainingRisk));
 }
 
-interface DualStakeResult {
-  ok: boolean;
-  reason?: string;
-  stakeRange: number;
-  stakeMiss: number;
-  pairNetYield?: number;
-}
-
 function parseBarrierMagnitude(val: unknown, fallback: number): number {
   const parsed = parseFloat(String(val ?? '').replace(/[^\d.-]/g, ''));
   if (Number.isFinite(parsed) && Math.abs(parsed) > 0) {
@@ -221,90 +206,15 @@ function parseBarrierMagnitude(val: unknown, fallback: number): number {
   return fallback;
 }
 
-function calcDualRecoveryStakes(
+function calcRecoveryStake(
   lossPool: number,
-  multRange: number,
-  multMiss: number,
+  yieldRate: number,
   remainingRisk: number
-): DualStakeResult {
-  if (remainingRisk < 0.7) {
-    return {
-      ok: false,
-      reason: 'Remaining Stop Loss risk below $0.70 minimum dual recovery pair',
-      stakeRange: 0,
-      stakeMiss: 0,
-    };
-  }
-  if (!(multRange > 1.01 && multMiss > 1.01)) {
-    return {
-      ok: false,
-      reason: `Payout multipliers too low (RANGE ${multRange.toFixed(2)}x, MISS ${multMiss.toFixed(2)}x)`,
-      stakeRange: 0,
-      stakeMiss: 0,
-    };
-  }
-  const invSum = 1 / multRange + 1 / multMiss;
-  if (!(invSum > 0 && invSum < 0.99)) {
-    return {
-      ok: false,
-      reason: `Payouts too low to cover opposite leg (RANGE ${multRange.toFixed(2)}x, MISS ${multMiss.toFixed(2)}x)`,
-      stakeRange: 0,
-      stakeMiss: 0,
-    };
-  }
-
-  const maxPair = r2(remainingRisk);
-  const pairNetYield = 1 / invSum - 1;
-  const wRange = 1 / multRange / invSum;
-  const wMiss = 1 / multMiss / invSum;
-
-  const minTotalForLegs = Math.max(
-    Math.ceil((0.35 / wRange) * 100) / 100,
-    Math.ceil((0.35 / wMiss) * 100) / 100
-  );
-
-  const neededForLoss =
-    lossPool > 0 ? Math.ceil((lossPool / pairNetYield) * 100) / 100 : minTotalForLegs;
-  let targetTotal = Math.max(minTotalForLegs, neededForLoss);
-  if (targetTotal > maxPair) targetTotal = maxPair;
-
-  let sRange = Math.max(0.35, Math.floor(targetTotal * wRange * 100) / 100);
-  let sMiss = Math.max(0.35, Math.floor(targetTotal * wMiss * 100) / 100);
-
-  if (lossPool > 0) {
-    const targetNet = Math.min(lossPool, r2(maxPair * pairNetYield));
-    for (let guard = 0; guard < 500; guard++) {
-      const total = r2(sRange + sMiss);
-      const netR = r2(sRange * multRange - total);
-      const netM = r2(sMiss * multMiss - total);
-      if (netR >= targetNet && netM >= targetNet) break;
-      if (r2(total + 0.01) > maxPair) break;
-      if (netR <= netM) sRange = r2(sRange + 0.01);
-      else sMiss = r2(sMiss + 0.01);
-    }
-  }
-
-  if (r2(sRange + sMiss) > maxPair) {
-    const scale = maxPair / (sRange + sMiss);
-    sRange = Math.floor(sRange * scale * 100) / 100;
-    sMiss = Math.floor(sMiss * scale * 100) / 100;
-  }
-
-  if (sRange < 0.35 || sMiss < 0.35 || r2(sRange + sMiss) > maxPair) {
-    return {
-      ok: false,
-      reason: 'Remaining Stop Loss risk too small for dual recovery legs ($0.35 min each)',
-      stakeRange: 0,
-      stakeMiss: 0,
-    };
-  }
-
-  return {
-    ok: true,
-    stakeRange: r2(sRange),
-    stakeMiss: r2(sMiss),
-    pairNetYield,
-  };
+): number {
+  if (remainingRisk < 0.35 || !(yieldRate > 0.01)) return 0;
+  const needed = lossPool > 0 ? Math.ceil((lossPool / yieldRate) * 100) / 100 : 0.35;
+  const target = Math.max(0.35, needed);
+  return r2(Math.min(target, remainingRisk));
 }
 
 function readAuthRecord(): StoredAuthRecord | null {
@@ -431,10 +341,8 @@ function loadInitialConfig(): BotConfig {
         ? Math.max(0, Math.round(Number(process.env.BOT_TP_COOLDOWN_MINUTES) || 0))
         : 38,
     recoveryDurationMin: 2,
-    recoveryRangeHighBarrier: 0.9,
-    recoveryRangeLowBarrier: 0.9,
-    recoveryMissHighBarrier: 2.0,
-    recoveryMissLowBarrier: 2.0,
+    recoveryHighBarrier: 2.0,
+    recoveryLowBarrier: 2.0,
     schedule: {
       enabled: false,
       startTime: '08:00',
@@ -481,23 +389,15 @@ function loadInitialConfig(): BotConfig {
           : defaults.tpCooldownMinutes,
       recoveryDurationMin:
         typeof saved.recoveryDurationMin === 'number' && Number.isFinite(saved.recoveryDurationMin)
-          ? Math.max(1, Math.min(60, Math.round(saved.recoveryDurationMin)))
+          ? Math.max(2, Math.min(60, Math.round(saved.recoveryDurationMin)))
           : defaults.recoveryDurationMin,
-      recoveryRangeHighBarrier: parseBarrierMagnitude(
-        saved.recoveryRangeHighBarrier,
-        defaults.recoveryRangeHighBarrier
+      recoveryHighBarrier: parseBarrierMagnitude(
+        saved.recoveryHighBarrier,
+        defaults.recoveryHighBarrier
       ),
-      recoveryRangeLowBarrier: parseBarrierMagnitude(
-        saved.recoveryRangeLowBarrier,
-        defaults.recoveryRangeLowBarrier
-      ),
-      recoveryMissHighBarrier: parseBarrierMagnitude(
-        saved.recoveryMissHighBarrier,
-        defaults.recoveryMissHighBarrier
-      ),
-      recoveryMissLowBarrier: parseBarrierMagnitude(
-        saved.recoveryMissLowBarrier,
-        defaults.recoveryMissLowBarrier
+      recoveryLowBarrier: parseBarrierMagnitude(
+        saved.recoveryLowBarrier,
+        defaults.recoveryLowBarrier
       ),
       schedule: {
         enabled: Boolean(saved.schedule?.enabled),
@@ -529,10 +429,8 @@ function persistConfig(cfg: BotConfig): void {
     sl: cfg.sl,
     tpCooldownMinutes: cfg.tpCooldownMinutes,
     recoveryDurationMin: cfg.recoveryDurationMin,
-    recoveryRangeHighBarrier: cfg.recoveryRangeHighBarrier,
-    recoveryRangeLowBarrier: cfg.recoveryRangeLowBarrier,
-    recoveryMissHighBarrier: cfg.recoveryMissHighBarrier,
-    recoveryMissLowBarrier: cfg.recoveryMissLowBarrier,
+    recoveryHighBarrier: cfg.recoveryHighBarrier,
+    recoveryLowBarrier: cfg.recoveryLowBarrier,
     schedule: cfg.schedule,
   };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf8');
@@ -570,8 +468,10 @@ class CloudBotEngine {
   private completedScheduleWindowKey: string | null = null;
   private wasInScheduleWindow = false;
   private recoveryRoundCount = 0;
+  private lastGateLogTag = '';
   tpNextRunAt: number | null = null;
-  activeRecoveryPair: ActiveRecoveryPair | null = null;
+  activeRecoveryTrade: ActiveRecoveryTrade | null = null;
+  recoveryGateText = '';
 
   constructor() {
     this.config = loadInitialConfig();
@@ -615,7 +515,8 @@ class CloudBotEngine {
       currency: this.currency,
       lossPool: this.lossPool,
       step: this.step,
-      activeRecoveryPair: this.activeRecoveryPair,
+      activeRecoveryTrade: this.activeRecoveryTrade,
+      recoveryGateText: this.recoveryGateText,
       marketRows: this.marketRows,
       ledger: this.ledger,
       logs: this.logs,
@@ -635,10 +536,8 @@ class CloudBotEngine {
         sl: this.config.sl,
         tpCooldownMinutes: this.config.tpCooldownMinutes,
         recoveryDurationMin: this.config.recoveryDurationMin,
-        recoveryRangeHighBarrier: this.config.recoveryRangeHighBarrier,
-        recoveryRangeLowBarrier: this.config.recoveryRangeLowBarrier,
-        recoveryMissHighBarrier: this.config.recoveryMissHighBarrier,
-        recoveryMissLowBarrier: this.config.recoveryMissLowBarrier,
+        recoveryHighBarrier: this.config.recoveryHighBarrier,
+        recoveryLowBarrier: this.config.recoveryLowBarrier,
         schedule: this.config.schedule,
       },
     };
@@ -716,30 +615,18 @@ class CloudBotEngine {
       }
     }
     if (typeof patch.recoveryDurationMin === 'number' && Number.isFinite(patch.recoveryDurationMin)) {
-      this.config.recoveryDurationMin = Math.max(1, Math.min(60, Math.round(patch.recoveryDurationMin)));
+      this.config.recoveryDurationMin = Math.max(2, Math.min(60, Math.round(patch.recoveryDurationMin)));
     }
-    if (patch.recoveryRangeHighBarrier !== undefined) {
-      this.config.recoveryRangeHighBarrier = parseBarrierMagnitude(
-        patch.recoveryRangeHighBarrier,
-        this.config.recoveryRangeHighBarrier
+    if (patch.recoveryHighBarrier !== undefined) {
+      this.config.recoveryHighBarrier = parseBarrierMagnitude(
+        patch.recoveryHighBarrier,
+        this.config.recoveryHighBarrier
       );
     }
-    if (patch.recoveryRangeLowBarrier !== undefined) {
-      this.config.recoveryRangeLowBarrier = parseBarrierMagnitude(
-        patch.recoveryRangeLowBarrier,
-        this.config.recoveryRangeLowBarrier
-      );
-    }
-    if (patch.recoveryMissHighBarrier !== undefined) {
-      this.config.recoveryMissHighBarrier = parseBarrierMagnitude(
-        patch.recoveryMissHighBarrier,
-        this.config.recoveryMissHighBarrier
-      );
-    }
-    if (patch.recoveryMissLowBarrier !== undefined) {
-      this.config.recoveryMissLowBarrier = parseBarrierMagnitude(
-        patch.recoveryMissLowBarrier,
-        this.config.recoveryMissLowBarrier
+    if (patch.recoveryLowBarrier !== undefined) {
+      this.config.recoveryLowBarrier = parseBarrierMagnitude(
+        patch.recoveryLowBarrier,
+        this.config.recoveryLowBarrier
       );
     }
     if (patch.schedule && typeof patch.schedule === 'object') {
@@ -828,7 +715,9 @@ class CloudBotEngine {
         this.lossPool = 0;
         this.step = 0;
         this.recoveryRoundCount = 0;
-        this.activeRecoveryPair = null;
+        this.activeRecoveryTrade = null;
+        this.recoveryGateText = '';
+        this.lastGateLogTag = '';
         this.avoidSymbol = null;
         this.cooldownUntil = 0;
         if (this.config.mode === 'paper') this.balance = 1000;
@@ -848,34 +737,19 @@ class CloudBotEngine {
     b.prices.push(quote);
     const s = quote.toFixed(b.def.pip);
     b.digits.push(parseInt(s[s.length - 1], 10) || 0);
-    if (b.prices.length > 100) {
+    if (b.prices.length > 150) {
       b.prices.shift();
       b.digits.shift();
     }
-    if (this.activeRecoveryPair && sym === 'R_25') {
-      this.activeRecoveryPair.spot = quote;
-      if (
-        quote >= this.activeRecoveryPair.rangeHighLevel ||
-        quote <= this.activeRecoveryPair.rangeLowLevel
-      ) {
-        this.activeRecoveryPair.touchedOutside = true;
-      }
-      if (
-        !this.activeRecoveryPair.rangeText.startsWith('Live P/L') &&
-        !this.activeRecoveryPair.rangeText.startsWith('Opened #')
-      ) {
-        this.activeRecoveryPair.rangeText = this.activeRecoveryPair.touchedOutside
-          ? 'Touched barrier'
-          : 'Inside barrier';
-      }
-      if (
-        !this.activeRecoveryPair.missText.startsWith('Live P/L') &&
-        !this.activeRecoveryPair.missText.startsWith('Opened #')
-      ) {
-        const isOut =
-          quote > this.activeRecoveryPair.missHighLevel ||
-          quote < this.activeRecoveryPair.missLowLevel;
-        this.activeRecoveryPair.missText = isOut ? 'Currently outside' : 'Currently inside';
+    if (this.activeRecoveryTrade && sym === 'R_25') {
+      this.activeRecoveryTrade.spot = quote;
+      if (!this.activeRecoveryTrade.statusText.startsWith('Live P/L')) {
+        const inside =
+          quote < this.activeRecoveryTrade.highLevel &&
+          quote > this.activeRecoveryTrade.lowLevel;
+        this.activeRecoveryTrade.statusText = inside
+          ? 'Inside barrier zone'
+          : 'Outside barrier zone';
       }
     }
     this.waiters.slice().forEach((fn) => fn(sym, quote));
@@ -1449,7 +1323,7 @@ class CloudBotEngine {
         this.step = Math.max(1, this.step + 1);
         this.cooldownUntil = Date.now() + 3000;
         this.log(
-          `LOSS ${candidate.def.label} -$${Math.abs(profit).toFixed(2)} -> Switching to Vol 25 Dual Recovery (pool $${this.lossPool.toFixed(2)}) in 3s`
+          `LOSS ${candidate.def.label} -$${Math.abs(profit).toFixed(2)} -> Switching to Vol 25 Ends Between recovery (pool $${this.lossPool.toFixed(2)})`
         );
       }
 
@@ -1479,6 +1353,87 @@ class CloudBotEngine {
     }
   }
 
+  private assessR25RecoveryRegime(minBarrier: number): {
+    ok: boolean;
+    tag: string;
+    summary: string;
+  } {
+    const prices = this.buffers['R_25'].prices;
+    const n = prices.length;
+    if (n < 24) {
+      return {
+        ok: false,
+        tag: 'warmup',
+        summary: `Warming R_25 ticks (${n}/24) before Ends Between recovery`,
+      };
+    }
+
+    const deltas: number[] = [];
+    for (let i = 1; i < n; i++) deltas.push(Math.abs(prices[i] - prices[i - 1]));
+    const avgDelta = deltas.reduce((a, c) => a + c, 0) / deltas.length || 0.001;
+    const shortDelta = deltas.slice(-10).reduce((a, c) => a + c, 0) / 10;
+    const atr = Number((shortDelta / avgDelta).toFixed(2));
+    const recentMaxJump = Math.max(...deltas.slice(-10));
+
+    const erWindow = Math.min(20, n - 1);
+    const erNet = Math.abs(prices[n - 1] - prices[n - 1 - erWindow]);
+    const erPath = deltas.slice(-erWindow).reduce((a, c) => a + c, 0);
+    const er = erPath > 0 ? Number((erNet / erPath).toFixed(2)) : 1;
+
+    const driftWindow = Math.min(15, n - 1);
+    const drift15 = Number(Math.abs(prices[n - 1] - prices[n - 1 - driftWindow]).toFixed(3));
+
+    const spanSlice = prices.slice(-Math.min(35, n));
+    const recentSpan = Number((Math.max(...spanSlice) - Math.min(...spanSlice)).toFixed(3));
+
+    const maxAllowedJump = Math.min(avgDelta * 2.4, minBarrier * 0.22);
+    const maxAllowedDrift = minBarrier * 0.38;
+    const maxAllowedSpan = minBarrier * 1.45;
+    const metrics = `ATR ${atr.toFixed(2)}x · Trend ER ${er.toFixed(2)} · Drift ${drift15.toFixed(3)}`;
+
+    if (recentMaxJump > maxAllowedJump) {
+      return {
+        ok: false,
+        tag: 'spike',
+        summary: `Waiting calm R_25: spike jump ${recentMaxJump.toFixed(3)} > ${maxAllowedJump.toFixed(3)} (${metrics})`,
+      };
+    }
+    if (atr > 1.02) {
+      return {
+        ok: false,
+        tag: 'atr',
+        summary: `Waiting calm R_25: elevated volatility ATR ${atr.toFixed(2)}x > 1.02x (${metrics})`,
+      };
+    }
+    if (er > 0.42) {
+      return {
+        ok: false,
+        tag: 'trend',
+        summary: `Waiting calm R_25: directional trend ER ${er.toFixed(2)} > 0.42 (${metrics})`,
+      };
+    }
+    if (drift15 > maxAllowedDrift) {
+      return {
+        ok: false,
+        tag: 'drift',
+        summary: `Waiting calm R_25: rapid drift ${drift15.toFixed(3)} > ${maxAllowedDrift.toFixed(3)} (${metrics})`,
+      };
+    }
+    if (recentSpan > maxAllowedSpan) {
+      return {
+        ok: false,
+        tag: 'span',
+        summary: `Waiting calm R_25: wide 70s swing ${recentSpan.toFixed(3)} > ${maxAllowedSpan.toFixed(3)} (${metrics})`,
+      };
+    }
+
+    return {
+      ok: true,
+      tag: 'calm',
+      summary: `Calm R_25 confirmed (${metrics})`,
+    };
+  }
+
   private waitRecoveryEnd(endTime: number): Promise<number> {
     return new Promise((resolve, reject) => {
       const checkInterval = setInterval(() => {
@@ -1496,7 +1451,7 @@ class CloudBotEngine {
     });
   }
 
-  private waitRecoverySettlement(cid: number, labelKey: 'RANGE' | 'EXPIRYMISS', timeoutMs: number): Promise<any> {
+  private waitContractSettlement(cid: number, timeoutMs: number): Promise<any> {
     return new Promise((resolve, reject) => {
       const activeWs = this.ws;
       if (!activeWs || activeWs.readyState !== WebSocket.OPEN) {
@@ -1512,7 +1467,7 @@ class CloudBotEngine {
         if (settledDone) return;
         settledDone = true;
         cleanup();
-        reject(new Error(`${labelKey} settlement timeout`));
+        reject(new Error('EXPIRYIN settlement timeout'));
       }, timeoutMs);
       const stopPoll = setInterval(() => {
         if (!this.running && !settledDone) {
@@ -1531,12 +1486,11 @@ class CloudBotEngine {
         }
         const poc = d.proposal_open_contract;
         if (!poc || Number(poc.contract_id) !== Number(cid)) return;
-        if (this.activeRecoveryPair) {
+        if (this.activeRecoveryTrade) {
           const pVal = Number(poc.profit);
           if (Number.isFinite(pVal)) {
             const txt = (pVal >= 0 ? '+$' : '-$') + Math.abs(pVal).toFixed(2);
-            if (labelKey === 'RANGE') this.activeRecoveryPair.rangeText = `Live P/L ${txt}`;
-            else this.activeRecoveryPair.missText = `Live P/L ${txt}`;
+            this.activeRecoveryTrade.statusText = `Live P/L ${txt}`;
           }
         }
         if (poc.is_sold === 1 || poc.is_sold === true || (poc.status && poc.status !== 'open')) {
@@ -1551,7 +1505,7 @@ class CloudBotEngine {
     });
   }
 
-  private async runDualRecoveryCycle(): Promise<void> {
+  private async runRecoveryCycle(): Promise<void> {
     const r25Buf = this.buffers['R_25'];
     const currentSpot = r25Buf.prices[r25Buf.prices.length - 1] || 0;
     if (!(currentSpot > 0)) return;
@@ -1560,327 +1514,230 @@ class CloudBotEngine {
     const sl = Math.max(0.35, this.config.sl);
     const remainingRisk = r2(sl + this.pnl);
 
-    if (remainingRisk < 0.7 || this.pnl <= -sl) {
+    if (remainingRisk < 0.35 || this.pnl <= -sl) {
       this.log(
-        `Stop Loss limit reached (-$${Math.abs(this.pnl).toFixed(2)}, remaining $${remainingRisk.toFixed(2)} below $0.70 dual recovery min). Engine stopped.`
+        `Stop Loss limit reached (-$${Math.abs(this.pnl).toFixed(2)}). Engine stopped.`
       );
       this.stop('sl');
       return;
     }
 
-    const durMin = Math.max(1, Math.min(60, Math.round(this.config.recoveryDurationMin || 2)));
-    const rHiMag = parseBarrierMagnitude(this.config.recoveryRangeHighBarrier, 0.9);
-    const rLoMag = parseBarrierMagnitude(this.config.recoveryRangeLowBarrier, 0.9);
-    const mHiMag = parseBarrierMagnitude(this.config.recoveryMissHighBarrier, 2.0);
-    const mLoMag = parseBarrierMagnitude(this.config.recoveryMissLowBarrier, 2.0);
-    const rangeHighOffset = rHiMag;
-    const rangeLowOffset = -rLoMag;
-    const missHighOffset = mHiMag;
-    const missLowOffset = -mLoMag;
-    const rangeHighStr = `+${rHiMag.toFixed(3)}`;
-    const rangeLowStr = `-${rLoMag.toFixed(3)}`;
-    const missHighStr = `+${mHiMag.toFixed(3)}`;
-    const missLowStr = `-${mLoMag.toFixed(3)}`;
+    const durMin = Math.max(2, Math.min(60, Math.round(this.config.recoveryDurationMin || 2)));
+    const hiMag = parseBarrierMagnitude(this.config.recoveryHighBarrier, 2.0);
+    const loMag = parseBarrierMagnitude(this.config.recoveryLowBarrier, 2.0);
+    const minBarrier = Math.min(hiMag, loMag);
+
+    const regime = this.assessR25RecoveryRegime(minBarrier);
+    this.recoveryGateText = regime.summary;
+    if (!regime.ok) {
+      if (this.lastGateLogTag !== regime.tag) {
+        this.lastGateLogTag = regime.tag;
+        this.log(regime.summary);
+      }
+      return;
+    }
+    this.lastGateLogTag = '';
+
+    const highOffset = hiMag;
+    const lowOffset = -loMag;
+    const highStr = `+${hiMag.toFixed(3)}`;
+    const lowStr = `-${loMag.toFixed(3)}`;
     const roundNum = this.recoveryRoundCount + 1;
     const stepUsed = Math.max(1, this.step);
 
     this.busy = true;
     try {
-      let profitRange = 0;
-      let profitMiss = 0;
-      let usedStakeRange = 0;
-      let usedStakeMiss = 0;
+      let profit = 0;
+      let usedStake = 0;
+      let expectedPayout = 0;
 
       if (this.config.mode === 'paper') {
-        const sizing = calcDualRecoveryStakes(this.lossPool, 3.0, 2.4, remainingRisk);
-        if (!sizing.ok) {
-          this.log(`${sizing.reason}. Engine stopped.`);
+        const paperYield = 0.18;
+        usedStake = calcRecoveryStake(this.lossPool, paperYield, remainingRisk);
+        if (usedStake < 0.35) {
+          this.log('Remaining Stop Loss below $0.35 minimum stake. Engine stopped.');
           this.stop('sl');
           return;
         }
-        usedStakeRange = sizing.stakeRange;
-        usedStakeMiss = sizing.stakeMiss;
+        expectedPayout = r2(usedStake * (1 + paperYield));
 
         const entrySpot = currentSpot;
-        const rangeHighLevel = Number((entrySpot + rangeHighOffset).toFixed(r25Buf.def.pip));
-        const rangeLowLevel = Number((entrySpot + rangeLowOffset).toFixed(r25Buf.def.pip));
-        const missHighLevel = Number((entrySpot + missHighOffset).toFixed(r25Buf.def.pip));
-        const missLowLevel = Number((entrySpot + missLowOffset).toFixed(r25Buf.def.pip));
+        const highLevel = Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
+        const lowLevel = Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
         const endTime = Date.now() + durMin * 60 * 1000;
 
-        this.activeRecoveryPair = {
+        this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
+          contractType: 'EXPIRYIN',
           spot: entrySpot,
           entrySpot,
-          rangeHighLevel,
-          rangeLowLevel,
-          missHighLevel,
-          missLowLevel,
-          rangeHighStr,
-          rangeLowStr,
-          missHighStr,
-          missLowStr,
-          stakeRange: usedStakeRange,
-          stakeMiss: usedStakeMiss,
+          highLevel,
+          lowLevel,
+          highStr,
+          lowStr,
+          stake: usedStake,
+          payout: expectedPayout,
           endTime,
-          touchedOutside: false,
-          rangeText: 'Inside barrier',
-          missText: 'Ends outside check',
+          statusText: 'Inside barrier zone',
         };
 
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] [PAPER] Opened R_25 RANGE ($${usedStakeRange.toFixed(2)}, ${rangeLowStr}/${rangeHighStr}) + EXPIRYMISS ($${usedStakeMiss.toFixed(2)}, ${missLowStr}/${missHighStr}) @ ${entrySpot.toFixed(r25Buf.def.pip)} (${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] [PAPER] ${regime.summary} -> R_25 Ends Between ($${usedStake.toFixed(2)}, ${lowStr}/${highStr}, ${durMin}m)`
         );
 
         const exitSpot = await this.waitRecoveryEnd(endTime);
-        const touchedOutside = Boolean(this.activeRecoveryPair?.touchedOutside);
-        const rangeWon = !touchedOutside && exitSpot < rangeHighLevel && exitSpot > rangeLowLevel;
-        const missWon = exitSpot > missHighLevel || exitSpot < missLowLevel;
-        profitRange = rangeWon ? r2(usedStakeRange * 2.0) : -usedStakeRange;
-        profitMiss = missWon ? r2(usedStakeMiss * 1.4) : -usedStakeMiss;
+        const won = exitSpot < highLevel && exitSpot > lowLevel;
+        profit = won ? r2(usedStake * paperYield) : -usedStake;
       } else {
         const symKey = this.isPat ? 'underlying_symbol' : 'symbol';
         const altKey = this.isPat ? 'symbol' : 'underlying_symbol';
-        const makePayload = (key: string, contractType: 'RANGE' | 'EXPIRYMISS', amt: number) => {
-          const p: Record<string, unknown> = {
-            proposal: 1,
-            amount: amt,
-            basis: 'stake',
-            contract_type: contractType,
-            currency: this.currency,
-            duration: durMin,
-            duration_unit: 'm',
-            barrier: contractType === 'RANGE' ? rangeHighStr : missHighStr,
-            barrier2: contractType === 'RANGE' ? rangeLowStr : missLowStr,
-            [key]: 'R_25',
-          };
-          return p;
-        };
-        const fetchProposal = async (contractType: 'RANGE' | 'EXPIRYMISS', amt: number) => {
+        const makePayload = (key: string, amt: number) => ({
+          proposal: 1,
+          amount: amt,
+          basis: 'stake',
+          contract_type: 'EXPIRYIN',
+          currency: this.currency,
+          duration: durMin,
+          duration_unit: 'm',
+          barrier: highStr,
+          barrier2: lowStr,
+          [key]: 'R_25',
+        });
+        const fetchProposal = async (amt: number) => {
           try {
-            return await this.sendRpc(makePayload(symKey, contractType, amt));
+            return await this.sendRpc(makePayload(symKey, amt));
           } catch (propErr) {
             const pm = (propErr instanceof Error ? propErr.message : String(propErr)).toLowerCase();
             if (pm.includes('symbol') || pm.includes('property') || pm.includes('invalid')) {
-              return await this.sendRpc(makePayload(altKey, contractType, amt));
+              return await this.sendRpc(makePayload(altKey, amt));
             }
             throw propErr;
           }
         };
 
-        const probeStake = r2(Math.max(0.35, Math.min(1, Math.floor((remainingRisk / 2) * 100) / 100)));
-        let [propRange, propMiss] = await Promise.all([
-          fetchProposal('RANGE', probeStake),
-          fetchProposal('EXPIRYMISS', probeStake),
-        ]);
+        const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
+        let prop = await fetchProposal(probeStake);
+        if (!prop?.proposal?.id) throw new Error('Vol 25 Ends Between (EXPIRYIN) proposal unavailable');
 
-        if (!propRange?.proposal?.id) throw new Error('Vol 25 RANGE proposal unavailable');
-        if (!propMiss?.proposal?.id) throw new Error('Vol 25 EXPIRYMISS proposal unavailable');
-
-        const probeAskRange = Number(propRange.proposal.ask_price || probeStake);
-        const probeAskMiss = Number(propMiss.proposal.ask_price || probeStake);
-        const multRange = probeAskRange > 0 ? Number(propRange.proposal.payout || 0) / probeAskRange : 0;
-        const multMiss = probeAskMiss > 0 ? Number(propMiss.proposal.payout || 0) / probeAskMiss : 0;
-
-        let sizing = calcDualRecoveryStakes(this.lossPool, multRange, multMiss, remainingRisk);
-        if (!sizing.ok) {
-          throw new Error(sizing.reason || 'Recovery sizing unavailable');
+        const probeAsk = Number(prop.proposal.ask_price || probeStake);
+        const probePayout = Number(prop.proposal.payout || 0);
+        const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
+        if (!(yieldRate > 0.01)) {
+          throw new Error(`EXPIRYIN payout too low (${(yieldRate * 100).toFixed(1)}%)`);
         }
 
-        usedStakeRange = sizing.stakeRange;
-        usedStakeMiss = sizing.stakeMiss;
+        usedStake = calcRecoveryStake(this.lossPool, yieldRate, remainingRisk);
+        if (usedStake < 0.35) {
+          throw new Error('Remaining Stop Loss below $0.35 minimum stake');
+        }
 
-        if (Math.abs(usedStakeRange - probeStake) >= 0.01 || Math.abs(usedStakeMiss - probeStake) >= 0.01) {
-          [propRange, propMiss] = await Promise.all([
-            fetchProposal('RANGE', usedStakeRange),
-            fetchProposal('EXPIRYMISS', usedStakeMiss),
-          ]);
-          if (!propRange?.proposal?.id) throw new Error('Recovery RANGE proposal unavailable');
-          if (!propMiss?.proposal?.id) throw new Error('Recovery EXPIRYMISS proposal unavailable');
+        if (Math.abs(usedStake - probeStake) >= 0.01) {
+          prop = await fetchProposal(usedStake);
+          if (!prop?.proposal?.id) throw new Error('Recovery EXPIRYIN proposal unavailable');
 
-          const askR2 = Number(propRange.proposal.ask_price || usedStakeRange);
-          const payR2 = Number(propRange.proposal.payout || 0);
-          const askM2 = Number(propMiss.proposal.ask_price || usedStakeMiss);
-          const payM2 = Number(propMiss.proposal.payout || 0);
-          const mR2 = askR2 > 0 ? payR2 / askR2 : 0;
-          const mM2 = askM2 > 0 ? payM2 / askM2 : 0;
-          const totalQuoted = r2(askR2 + askM2);
-          const actualNetR = r2(payR2 - totalQuoted);
-          const actualNetM = r2(payM2 - totalQuoted);
-          const expectedTargetNet = sizing.pairNetYield
-            ? Math.min(this.lossPool, r2(remainingRisk * sizing.pairNetYield))
-            : this.lossPool;
-
-          if (totalQuoted > remainingRisk || actualNetR < expectedTargetNet || actualNetM < expectedTargetNet) {
-            const refined = calcDualRecoveryStakes(this.lossPool, mR2, mM2, remainingRisk);
-            if (
-              refined.ok &&
-              (Math.abs(refined.stakeRange - usedStakeRange) >= 0.01 ||
-                Math.abs(refined.stakeMiss - usedStakeMiss) >= 0.01)
-            ) {
-              usedStakeRange = refined.stakeRange;
-              usedStakeMiss = refined.stakeMiss;
-              [propRange, propMiss] = await Promise.all([
-                fetchProposal('RANGE', usedStakeRange),
-                fetchProposal('EXPIRYMISS', usedStakeMiss),
-              ]);
-              if (!propRange?.proposal?.id) throw new Error('Refined recovery RANGE proposal unavailable');
-              if (!propMiss?.proposal?.id) throw new Error('Refined recovery EXPIRYMISS proposal unavailable');
+          const ask2 = Number(prop.proposal.ask_price || usedStake);
+          const pay2 = Number(prop.proposal.payout || 0);
+          const yield2 = ask2 > 0 ? (pay2 - ask2) / ask2 : 0;
+          const net2 = r2(pay2 - ask2);
+          if (yield2 > 0.01 && net2 < this.lossPool && usedStake < remainingRisk) {
+            let refinedStake = calcRecoveryStake(this.lossPool, yield2, remainingRisk);
+            if (refinedStake <= usedStake) {
+              const extra = Math.max(0.01, Math.ceil(((this.lossPool - net2) / yield2) * 100) / 100);
+              refinedStake = r2(Math.min(remainingRisk, usedStake + extra));
+            }
+            if (Math.abs(refinedStake - usedStake) >= 0.01) {
+              usedStake = refinedStake;
+              prop = await fetchProposal(usedStake);
+              if (!prop?.proposal?.id) throw new Error('Refined EXPIRYIN proposal unavailable');
             }
           }
         }
 
-        const quotedTotal = r2(
-          Number(propRange.proposal.ask_price || usedStakeRange) +
-            Number(propMiss.proposal.ask_price || usedStakeMiss)
-        );
-        if (quotedTotal > r2(remainingRisk + 0.02)) {
-          throw new Error(`Quoted recovery pair ($${quotedTotal.toFixed(2)}) exceeds remaining Stop Loss ($${remainingRisk.toFixed(2)})`);
+        const quotedAsk = r2(Number(prop.proposal.ask_price || usedStake));
+        expectedPayout = r2(Number(prop.proposal.payout || 0));
+        if (quotedAsk > r2(remainingRisk + 0.02)) {
+          throw new Error(
+            `Quoted stake ($${quotedAsk.toFixed(2)}) exceeds remaining Stop Loss ($${remainingRisk.toFixed(2)})`
+          );
         }
 
-        const finalMultRange = (
-          Number(propRange.proposal.payout || 0) / Number(propRange.proposal.ask_price || usedStakeRange)
-        ).toFixed(2);
-        const finalMultMiss = (
-          Number(propMiss.proposal.payout || 0) / Number(propMiss.proposal.ask_price || usedStakeMiss)
-        ).toFixed(2);
-
+        const pctStr =
+          quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] Proposals: RANGE $${usedStakeRange.toFixed(2)} (${finalMultRange}x · ${rangeLowStr}/${rangeHighStr}) | EXPIRYMISS $${usedStakeMiss.toFixed(2)} (${finalMultMiss}x · ${missLowStr}/${missHighStr})`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${regime.summary} -> R_25 EXPIRYIN $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
         );
 
-        const [buyRangeRes, buyMissRes] = await Promise.allSettled([
-          this.sendRpc({ buy: propRange.proposal.id, price: usedStakeRange }),
-          this.sendRpc({ buy: propMiss.proposal.id, price: usedStakeMiss }),
-        ]);
-
-        const rangeOk = buyRangeRes.status === 'fulfilled' && Boolean(buyRangeRes.value?.buy);
-        const missOk = buyMissRes.status === 'fulfilled' && Boolean(buyMissRes.value?.buy);
-        if (!rangeOk && !missOk) {
-          const errA = buyRangeRes.status === 'rejected' ? buyRangeRes.reason?.message : '';
-          const errB = buyMissRes.status === 'rejected' ? buyMissRes.reason?.message : '';
-          throw new Error(errA || errB || 'Both recovery leg buys failed');
+        const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: usedStake });
+        if (!buyRes?.buy?.contract_id) {
+          throw new Error('EXPIRYIN buy failed');
         }
-
-        if (rangeOk) usedStakeRange = r2(Number(buyRangeRes.value.buy.buy_price || usedStakeRange));
-        if (missOk) usedStakeMiss = r2(Number(buyMissRes.value.buy.buy_price || usedStakeMiss));
+        usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
 
         const entrySpot = r25Buf.prices[r25Buf.prices.length - 1] || currentSpot;
-        const rangeHighLevel = Number((entrySpot + rangeHighOffset).toFixed(r25Buf.def.pip));
-        const rangeLowLevel = Number((entrySpot + rangeLowOffset).toFixed(r25Buf.def.pip));
-        const missHighLevel = Number((entrySpot + missHighOffset).toFixed(r25Buf.def.pip));
-        const missLowLevel = Number((entrySpot + missLowOffset).toFixed(r25Buf.def.pip));
+        const highLevel = Number((entrySpot + highOffset).toFixed(r25Buf.def.pip));
+        const lowLevel = Number((entrySpot + lowOffset).toFixed(r25Buf.def.pip));
         const endTime = Date.now() + durMin * 60 * 1000;
 
-        this.activeRecoveryPair = {
+        this.activeRecoveryTrade = {
           status: 'OPEN',
           symbol: 'R_25',
+          contractType: 'EXPIRYIN',
           spot: entrySpot,
           entrySpot,
-          rangeHighLevel,
-          rangeLowLevel,
-          missHighLevel,
-          missLowLevel,
-          rangeHighStr,
-          rangeLowStr,
-          missHighStr,
-          missLowStr,
-          stakeRange: rangeOk ? usedStakeRange : 0,
-          stakeMiss: missOk ? usedStakeMiss : 0,
+          highLevel,
+          lowLevel,
+          highStr,
+          lowStr,
+          stake: usedStake,
+          payout: expectedPayout,
           endTime,
-          touchedOutside: false,
-          rangeText: rangeOk ? `Opened #${buyRangeRes.value.buy.contract_id}` : 'Buy failed',
-          missText: missOk ? `Opened #${buyMissRes.value.buy.contract_id}` : 'Buy failed',
+          statusText: `Opened #${buyRes.buy.contract_id}`,
         };
 
         const timeoutMs = Math.max(60000, durMin * 60 * 1000 + 45000);
-        const settlePromises: Array<Promise<any>> = [];
-        if (rangeOk) {
-          settlePromises.push(
-            this.waitRecoverySettlement(buyRangeRes.value.buy.contract_id, 'RANGE', timeoutMs)
-          );
-        } else {
-          usedStakeRange = 0;
-          const rMsg = buyRangeRes.status === 'rejected' ? buyRangeRes.reason?.message : 'Failed';
-          this.log(`Warning: RANGE leg failed (${rMsg})`);
-        }
-        if (missOk) {
-          settlePromises.push(
-            this.waitRecoverySettlement(buyMissRes.value.buy.contract_id, 'EXPIRYMISS', timeoutMs)
-          );
-        } else {
-          usedStakeMiss = 0;
-          const mMsg = buyMissRes.status === 'rejected' ? buyMissRes.reason?.message : 'Failed';
-          this.log(`Warning: EXPIRYMISS leg failed (${mMsg})`);
-        }
-
-        const settledList = await Promise.all(settlePromises);
-        let idx = 0;
-        if (rangeOk) profitRange = r2(Number(settledList[idx++].profit));
-        if (missOk) profitMiss = r2(Number(settledList[idx++].profit));
+        const settled = await this.waitContractSettlement(buyRes.buy.contract_id, timeoutMs);
+        profit = r2(Number(settled.profit));
       }
 
-      this.activeRecoveryPair = null;
+      this.activeRecoveryTrade = null;
       if (!this.running) return;
 
       this.recoveryRoundCount = roundNum;
-      const totalStake = r2(usedStakeRange + usedStakeMiss);
-      const pairProfit = r2(profitRange + profitMiss);
-      this.pnl = r2(this.pnl + pairProfit);
-      this.balance = r2(this.balance + pairProfit);
+      this.pnl = r2(this.pnl + profit);
+      this.balance = r2(this.balance + profit);
 
-      const legsAdded: LedgerEntry[] = [];
-      if (usedStakeRange > 0) {
-        legsAdded.push({
+      this.ledger = [
+        {
           id: ++this.seqId,
           time: new Date().toLocaleTimeString(),
           label: 'Vol 25',
-          target: `Rec RANGE (${rangeLowStr}/${rangeHighStr})`,
-          stake: usedStakeRange,
-          profit: profitRange,
+          target: `Ends Between (${lowStr}/${highStr} · ${durMin}m)`,
+          stake: usedStake,
+          profit,
           step: stepUsed,
-        });
-      }
-      if (usedStakeMiss > 0) {
-        legsAdded.push({
-          id: ++this.seqId,
-          time: new Date().toLocaleTimeString(),
-          label: 'Vol 25',
-          target: `Rec EXPIRYMISS (${missLowStr}/${missHighStr})`,
-          stake: usedStakeMiss,
-          profit: profitMiss,
-          step: stepUsed,
-        });
-      }
-      legsAdded.push({
-        id: ++this.seqId,
-        time: new Date().toLocaleTimeString(),
-        label: 'Vol 25 Pair',
-        target: `Recovery Net (${durMin}m)`,
-        stake: totalStake,
-        profit: pairProfit,
-        step: stepUsed,
-      });
-      this.ledger = [...legsAdded.reverse(), ...this.ledger].slice(0, 99);
+        },
+        ...this.ledger.slice(0, 99),
+      ];
 
-      if (pairProfit >= 0) {
-        this.lossPool = Math.max(0, r2(this.lossPool - pairProfit));
+      if (profit >= 0) {
+        this.lossPool = Math.max(0, r2(this.lossPool - profit));
         if (this.lossPool === 0) {
           this.step = 0;
+          this.recoveryGateText = '';
           this.log(
-            `Recovery #${roundNum} FULL WIN -> RANGE ${profitRange >= 0 ? '+$' : '-$'}${Math.abs(profitRange).toFixed(2)} | EXPIRYMISS ${profitMiss >= 0 ? '+$' : '-$'}${Math.abs(profitMiss).toFixed(2)} | NET +$${pairProfit.toFixed(2)} -> Loss cleared! Returning to Main Strategy.`
+            `Recovery #${roundNum} WIN (+$${profit.toFixed(2)}) -> Loss cleared! Returning to Main Strategy.`
           );
         } else {
           this.log(
-            `Recovery #${roundNum} PARTIAL -> NET +$${pairProfit.toFixed(2)} (Remaining pool: $${this.lossPool.toFixed(2)}) -> Continuing Dual Recovery.`
+            `Recovery #${roundNum} PARTIAL (+$${profit.toFixed(2)}) -> Remaining pool $${this.lossPool.toFixed(2)}`
           );
         }
       } else {
-        this.lossPool = r2(this.lossPool + Math.abs(pairProfit));
+        this.lossPool = r2(this.lossPool + Math.abs(profit));
         this.step = stepUsed + 1;
         this.log(
-          `Recovery #${roundNum} LOSS -> RANGE ${profitRange >= 0 ? '+$' : '-$'}${Math.abs(profitRange).toFixed(2)} | EXPIRYMISS ${profitMiss >= 0 ? '+$' : '-$'}${Math.abs(profitMiss).toFixed(2)} | NET -$${Math.abs(pairProfit).toFixed(2)} -> Pool increased to $${this.lossPool.toFixed(2)} (S${this.step})`
+          `Recovery #${roundNum} LOSS (-$${Math.abs(profit).toFixed(2)}) -> Pool increased to $${this.lossPool.toFixed(2)} (S${this.step})`
         );
       }
 
@@ -1910,7 +1767,7 @@ class CloudBotEngine {
         this.cooldownUntil = Date.now() + 4000;
       }
     } finally {
-      this.activeRecoveryPair = null;
+      this.activeRecoveryTrade = null;
       this.busy = false;
     }
   }
@@ -1943,7 +1800,9 @@ class CloudBotEngine {
     }
 
     this.tpNextRunAt = null;
-    this.activeRecoveryPair = null;
+    this.activeRecoveryTrade = null;
+    this.recoveryGateText = '';
+    this.lastGateLogTag = '';
     this.running = true;
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
@@ -1973,9 +1832,11 @@ class CloudBotEngine {
       if (transportReady && !this.busy && now >= this.cooldownUntil) {
         if (this.lossPool > 0) {
           if (this.buffers['R_25'].prices.length > 0) {
-            void this.runDualRecoveryCycle();
+            void this.runRecoveryCycle();
           }
         } else {
+          this.recoveryGateText = '';
+          this.lastGateLogTag = '';
           const pick =
             rows.find((r) => r.contract && r.def.symbol !== this.avoidSymbol) ||
             rows.find((r) => r.contract);
@@ -2005,7 +1866,9 @@ class CloudBotEngine {
 
     this.running = false;
     this.connecting = false;
-    this.activeRecoveryPair = null;
+    this.activeRecoveryTrade = null;
+    this.recoveryGateText = '';
+    this.lastGateLogTag = '';
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
       this.loopTimer = null;
@@ -2020,7 +1883,9 @@ class CloudBotEngine {
     this.lossPool = 0;
     this.step = 0;
     this.recoveryRoundCount = 0;
-    this.activeRecoveryPair = null;
+    this.activeRecoveryTrade = null;
+    this.recoveryGateText = '';
+    this.lastGateLogTag = '';
     this.avoidSymbol = null;
     this.cooldownUntil = 0;
     this.completedScheduleWindowKey = null;
@@ -2151,10 +2016,8 @@ async function startServer() {
         body.recoveryDurationMin !== undefined
           ? Number(body.recoveryDurationMin)
           : undefined,
-      recoveryRangeHighBarrier: body.recoveryRangeHighBarrier,
-      recoveryRangeLowBarrier: body.recoveryRangeLowBarrier,
-      recoveryMissHighBarrier: body.recoveryMissHighBarrier,
-      recoveryMissLowBarrier: body.recoveryMissLowBarrier,
+      recoveryHighBarrier: body.recoveryHighBarrier,
+      recoveryLowBarrier: body.recoveryLowBarrier,
       schedule: body.schedule,
     });
     if (!result.ok) {
