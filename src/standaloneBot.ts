@@ -163,7 +163,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             <input id="recDuration" type="number" step="1" min="2" max="60" value="2" style="width:54px;background:var(--bg);color:var(--text);border:1px solid var(--input-border);border-radius:8px;padding:4px 6px;font-size:12px;text-align:right;font-family:'JetBrains Mono',monospace;" />
           </div>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.4;">Waits for calm R_25 (no spike, no trend) before entering Ends Between (~18% yield) to recover loss pool.</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.4;">9-layer quiet-range filter on 12m R_25 history (mean reversion, flat slopes, tight box, 3/3 tick lock) before entering Ends Between (~18% yield).</div>
         <div class="row2">
           <div class="field" style="margin-bottom:0;">
             <label for="recHighBarrier">High (+)</label>
@@ -273,6 +273,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let activeRecoveryTrade = null;
       let recoveryGateText = '';
       let lastGateLogTag = '';
+      let r25TickSeq = 0;
+      let lastAssessedR25Seq = -1;
+      let calmStreak = 0;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
         step: 0, recRounds: 0, cooldownUntil: 0, busy: false, lastMsg: 0, lastPing: 0, avoidSymbol: null
@@ -372,18 +375,39 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       };
       syncUiControls();
 
+      function seedHistory(sym, quotes) {
+        const b = buffers[sym];
+        if (!b || !Array.isArray(quotes) || quotes.length === 0) return;
+        const maxLen = sym === 'R_25' ? 360 : 150;
+        const valid = quotes.filter((q) => Number.isFinite(q)).slice(-maxLen);
+        if (valid.length === 0) return;
+        b.prices = valid;
+        b.digits = valid.map((q) => {
+          const s = q.toFixed(b.def.pip);
+          return parseInt(s[s.length - 1], 10) || 0;
+        });
+        if (sym === 'R_25') {
+          r25TickSeq++;
+          calmStreak = 0;
+        }
+      }
+
       function pushTick(sym, quote) {
         const b = buffers[sym];
         if (!b || !Number.isFinite(quote)) return;
         b.prices.push(quote);
         const s = quote.toFixed(b.def.pip);
         b.digits.push(parseInt(s[s.length - 1], 10) || 0);
-        if (b.prices.length > 150) { b.prices.shift(); b.digits.shift(); }
-        if (activeRecoveryTrade && sym === 'R_25') {
-          activeRecoveryTrade.spot = quote;
-          if (!activeRecoveryTrade.statusText.startsWith('Live P/L')) {
-            const inside = quote < activeRecoveryTrade.highLevel && quote > activeRecoveryTrade.lowLevel;
-            activeRecoveryTrade.statusText = inside ? 'Inside barrier zone' : 'Outside barrier zone';
+        const maxLen = sym === 'R_25' ? 360 : 150;
+        if (b.prices.length > maxLen) { b.prices.shift(); b.digits.shift(); }
+        if (sym === 'R_25') {
+          r25TickSeq++;
+          if (activeRecoveryTrade) {
+            activeRecoveryTrade.spot = quote;
+            if (!activeRecoveryTrade.statusText.startsWith('Live P/L')) {
+              const inside = quote < activeRecoveryTrade.highLevel && quote > activeRecoveryTrade.lowLevel;
+              activeRecoveryTrade.statusText = inside ? 'Inside barrier zone' : 'Outside barrier zone';
+            }
           }
         }
         waiters.slice().forEach((fn) => fn(sym, quote));
@@ -608,6 +632,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               const p = pending.get(d.req_id); pending.delete(d.req_id); clearTimeout(p.timer);
               if (d.error) p.reject(new Error(d.error.message || 'API error')); else p.resolve(d);
             }
+            if (d.history && Array.isArray(d.history.prices)) {
+              const sym = (d.echo_req && d.echo_req.ticks_history) || 'R_25';
+              seedHistory(sym, d.history.prices.map(Number));
+            }
             if (d.tick) pushTick(d.tick.symbol || d.tick.underlying_symbol, Number(d.tick.quote));
             if (d.balance && typeof d.balance.balance === 'number') { state.balance = d.balance.balance; renderKpis(); }
           };
@@ -802,56 +830,141 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         }
       }
 
-      function assessR25RecoveryRegime(minBarrier) {
+      function assessR25RecoveryRegime(minBarrier, durMin) {
         const prices = buffers['R_25'].prices;
-        const n = prices.length;
-        if (n < 24) {
+        const isNewTick = r25TickSeq !== lastAssessedR25Seq;
+        lastAssessedR25Seq = r25TickSeq;
+
+        if (prices.length < 180) {
+          calmStreak = 0;
           return {
             ok: false,
             tag: 'warmup',
-            summary: 'Warming R_25 ticks (' + n + '/24) before Ends Between recovery'
+            summary: 'Loading R_25 range history (' + prices.length + '/180 ticks) before recovery'
           };
         }
 
-        const deltas = [];
-        for (let i = 1; i < n; i++) deltas.push(Math.abs(prices[i] - prices[i - 1]));
-        const avgDelta = deltas.reduce((a, c) => a + c, 0) / deltas.length || 0.001;
-        const shortDelta = deltas.slice(-10).reduce((a, c) => a + c, 0) / 10;
-        const atr = Number((shortDelta / avgDelta).toFixed(2));
-        const recentMaxJump = Math.max.apply(null, deltas.slice(-10));
+        const p = prices.slice(-300);
+        const m = p.length;
+        const d = [];
+        for (let i = 1; i < m; i++) d.push(Math.abs(p[i] - p[i - 1]));
 
-        const erWindow = Math.min(20, n - 1);
-        const erNet = Math.abs(prices[n - 1] - prices[n - 1 - erWindow]);
-        const erPath = deltas.slice(-erWindow).reduce((a, c) => a + c, 0);
-        const er = erPath > 0 ? Number((erNet / erPath).toFixed(2)) : 1;
+        const er = (w) => {
+          const win = Math.min(w, m - 1);
+          const path = d.slice(-win).reduce((a, c) => a + c, 0);
+          return path > 0 ? Math.abs(p[m - 1] - p[m - 1 - win]) / path : 1;
+        };
+        const span = (w) => {
+          const sl = p.slice(-Math.min(w, m));
+          return Math.max.apply(null, sl) - Math.min.apply(null, sl);
+        };
+        const sma = (w) => {
+          const sl = p.slice(-Math.min(w, m));
+          return sl.reduce((a, c) => a + c, 0) / sl.length;
+        };
+        const std = (w) => {
+          const sl = p.slice(-Math.min(w, m));
+          const avg = sl.reduce((a, c) => a + c, 0) / sl.length;
+          return Math.sqrt(sl.reduce((a, c) => a + (c - avg) * (c - avg), 0) / sl.length);
+        };
+        const slopeProj = (w) => {
+          const sl = p.slice(-Math.min(w, m));
+          const len = sl.length;
+          const mx = (len - 1) / 2;
+          const my = sl.reduce((a, c) => a + c, 0) / len;
+          let num = 0;
+          let den = 0;
+          for (let k = 0; k < len; k++) {
+            num += (k - mx) * (sl[k] - my);
+            den += (k - mx) * (k - mx);
+          }
+          return Math.abs(num / (den || 1)) * len;
+        };
 
-        const driftWindow = Math.min(15, n - 1);
-        const drift15 = Number(Math.abs(prices[n - 1] - prices[n - 1 - driftWindow]).toFixed(3));
+        const r1 = [];
+        for (let k = m - 120; k < m; k++) r1.push(p[k] - p[k - 1]);
+        const v1 = r1.reduce((a, c) => a + c * c, 0) / r1.length || 1e-6;
+        const vr = (q, winLen) => {
+          const rq = [];
+          const start = Math.max(q, m - winLen);
+          for (let k = start; k < m; k++) rq.push(p[k] - p[k - q]);
+          const vq = rq.reduce((a, c) => a + c * c, 0) / (rq.length || 1);
+          return vq / (q * v1);
+        };
 
-        const spanSlice = prices.slice(-Math.min(35, n));
-        const recentSpan = Number((Math.max.apply(null, spanSlice) - Math.min.apply(null, spanSlice)).toFixed(3));
+        const horizonTicks = Math.min(150, Math.max(30, Math.round((durMin || 2) * 30)));
+        let pw = 0;
+        let pn = 0;
+        const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+        for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
+          pn++;
+          if (Math.abs(p[k + horizonTicks] - p[k]) < minBarrier) pw++;
+        }
+        const pwr = pn > 0 ? pw / pn : 0;
 
-        const maxAllowedJump = Math.min(avgDelta * 2.4, minBarrier * 0.22);
-        const maxAllowedDrift = minBarrier * 0.38;
-        const maxAllowedSpan = minBarrier * 1.45;
-        const metrics = 'ATR ' + atr.toFixed(2) + 'x · Trend ER ' + er.toFixed(2) + ' · Drift ' + drift15.toFixed(3);
+        const vr10 = vr(10, 120);
+        const vr20 = vr(20, 150);
+        const vr30 = vr(30, 180);
+        const er30 = er(30);
+        const er60 = er(60);
+        const er180 = er(180);
+        const std60 = std(60);
+        const sp60 = span(60);
+        const sp120 = span(120);
+        const slope30 = slopeProj(30);
+        const slope60 = slopeProj(60);
+        const emaGap = Math.abs(sma(12) - sma(60));
+        const emaMacro = Math.abs(sma(30) - sma(150));
+        const jump12 = Math.max.apply(null, d.slice(-12));
+        const drift6 = Math.abs(p[m - 1] - p[m - 7]);
+        const s60 = p.slice(-60);
+        const center60 = Math.abs(p[m - 1] - (Math.max.apply(null, s60) + Math.min.apply(null, s60)) / 2);
 
-        if (recentMaxJump > maxAllowedJump) {
-          return { ok: false, tag: 'spike', summary: 'Waiting calm R_25: spike jump ' + recentMaxJump.toFixed(3) + ' > ' + maxAllowedJump.toFixed(3) + ' (' + metrics + ')' };
+        const metrics = 'VR20 ' + vr20.toFixed(2) + ' · ER60 ' + er60.toFixed(2) + ' · Span ' + sp60.toFixed(2) + ' · Hit ' + Math.round(pwr * 100) + '%';
+
+        if (jump12 > minBarrier * 0.21) {
+          calmStreak = 0;
+          return { ok: false, tag: 'spike', summary: 'Blocked spike (' + jump12.toFixed(3) + ' > ' + (minBarrier * 0.21).toFixed(3) + ') · ' + metrics };
         }
-        if (atr > 1.02) {
-          return { ok: false, tag: 'atr', summary: 'Waiting calm R_25: elevated volatility ATR ' + atr.toFixed(2) + 'x > 1.02x (' + metrics + ')' };
+        if (drift6 > minBarrier * 0.24) {
+          calmStreak = 0;
+          return { ok: false, tag: 'surge', summary: 'Blocked active 12s surge (' + drift6.toFixed(3) + ') · ' + metrics };
         }
-        if (er > 0.42) {
-          return { ok: false, tag: 'trend', summary: 'Waiting calm R_25: directional trend ER ' + er.toFixed(2) + ' > 0.42 (' + metrics + ')' };
+        if (er30 > 0.28 || er60 > 0.22 || er180 > 0.20) {
+          calmStreak = 0;
+          return { ok: false, tag: 'trend_er', summary: 'Blocked trending R_25 (ER ' + er30.toFixed(2) + '/' + er60.toFixed(2) + '/' + er180.toFixed(2) + ') · ' + metrics };
         }
-        if (drift15 > maxAllowedDrift) {
-          return { ok: false, tag: 'drift', summary: 'Waiting calm R_25: rapid drift ' + drift15.toFixed(3) + ' > ' + maxAllowedDrift.toFixed(3) + ' (' + metrics + ')' };
+        if (slope30 > minBarrier * 0.28 || slope60 > minBarrier * 0.33) {
+          calmStreak = 0;
+          return { ok: false, tag: 'slope', summary: 'Blocked directional slope (' + slope30.toFixed(2) + '/' + slope60.toFixed(2) + ') · ' + metrics };
         }
-        if (recentSpan > maxAllowedSpan) {
-          return { ok: false, tag: 'span', summary: 'Waiting calm R_25: wide 70s swing ' + recentSpan.toFixed(3) + ' > ' + maxAllowedSpan.toFixed(3) + ' (' + metrics + ')' };
+        if (emaGap > minBarrier * 0.18 || emaMacro > minBarrier * 0.25) {
+          calmStreak = 0;
+          return { ok: false, tag: 'ema', summary: 'Blocked MA divergence (' + emaGap.toFixed(2) + '/' + emaMacro.toFixed(2) + ') · ' + metrics };
         }
-        return { ok: true, tag: 'calm', summary: 'Calm R_25 confirmed (' + metrics + ')' };
+        if (vr10 > 0.70 || vr20 > 0.65 || vr30 > 0.74) {
+          calmStreak = 0;
+          return { ok: false, tag: 'vr', summary: 'Waiting mean-reverting range (VR ' + vr10.toFixed(2) + '/' + vr20.toFixed(2) + '/' + vr30.toFixed(2) + ') · ' + metrics };
+        }
+        if (std60 > minBarrier * 0.27 || sp60 > minBarrier * 1.075 || sp120 > minBarrier * 1.525) {
+          calmStreak = 0;
+          return { ok: false, tag: 'vol', summary: 'Blocked wide volatility (SD ' + std60.toFixed(2) + ', Box ' + sp60.toFixed(2) + '/' + sp120.toFixed(2) + ') · ' + metrics };
+        }
+        if (pwr < 0.94) {
+          calmStreak = 0;
+          return { ok: false, tag: 'pwr', summary: 'Waiting recent range stability (Hit ' + Math.round(pwr * 100) + '% < 94%) · ' + metrics };
+        }
+        if (center60 > minBarrier * 0.28) {
+          calmStreak = 0;
+          return { ok: false, tag: 'edge', summary: 'Waiting mid-range centering (offset ' + center60.toFixed(2) + ') · ' + metrics };
+        }
+
+        if (isNewTick) calmStreak++;
+        if (calmStreak < 3) {
+          return { ok: false, tag: 'confirm', summary: 'Confirming quiet range (' + calmStreak + '/3 ticks) · ' + metrics };
+        }
+
+        return { ok: true, tag: 'calm', summary: 'Quiet range locked (3/3 · ' + metrics + ')' };
       }
 
       function waitRecoveryEnd(endTime) {
@@ -922,7 +1035,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const durMin = getRecDurationMin();
         const bar = parseBarriers();
         const minBarrier = Math.min(bar.hiMag, bar.loMag);
-        const regime = assessR25RecoveryRegime(minBarrier);
+        const regime = assessR25RecoveryRegime(minBarrier, durMin);
         recoveryGateText = regime.summary;
         if (!regime.ok) {
           if (lastGateLogTag !== regime.tag) {
@@ -933,6 +1046,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           return;
         }
         lastGateLogTag = '';
+        calmStreak = 0;
 
         const roundNum = state.recRounds + 1;
         const stepUsed = Math.max(1, state.step);
@@ -1078,6 +1192,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
           if (profit >= 0) {
             state.lossPool = Math.max(0, r2(state.lossPool - profit));
+            calmStreak = 0;
             if (state.lossPool === 0) {
               state.step = 0;
               recoveryGateText = '';
@@ -1085,13 +1200,15 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             } else {
               log('Recovery #' + roundNum + ' PARTIAL (+$' + profit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2));
             }
+            state.cooldownUntil = Date.now() + 3000;
           } else {
             state.lossPool = r2(state.lossPool + Math.abs(profit));
             state.step = stepUsed + 1;
-            log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(profit).toFixed(2) + ') -> Pool increased to $' + state.lossPool.toFixed(2) + ' (S' + state.step + ')');
+            calmStreak = 0;
+            state.cooldownUntil = Date.now() + 45000;
+            log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(profit).toFixed(2) + ') -> Pool $' + state.lossPool.toFixed(2) + ' (S' + state.step + ') · Cooling 45s for calm range');
           }
 
-          state.cooldownUntil = Date.now() + 3000;
           renderKpis();
 
           if (state.pnl >= tp) {
@@ -1183,6 +1300,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             }
             if (!running || !ws) return;
             MARKETS.forEach((m) => ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
+            try { ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' })); } catch {}
+            void ensureR25HistorySeed();
             el('connText').textContent = 'Live · ' + envTag;
             log(envTag + ' session connected. Streaming Volatility Indices...');
             renderKpis();
@@ -1191,6 +1310,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               await openWs('wss://api.derivws.com/trading/v1/options/ws/public');
               if (!running || !ws) return;
               MARKETS.forEach((m) => ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
+              try { ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' })); } catch {}
               el('connText').textContent = 'Paper · Live Deriv Ticks';
               log('Paper Dry-Run connected to Deriv public ticks.');
             } catch {
@@ -1198,14 +1318,17 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               el('connText').textContent = 'Paper · Synthetic Sim';
               log('Offline simulator active.');
               MARKETS.forEach((m) => {
-                for (let i = 0; i < 32; i++) {
-                  buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * 0.0005;
+                const count = m.symbol === 'R_25' ? 200 : 32;
+                const stepFactor = m.symbol === 'R_25' ? 0.00018 : 0.0005;
+                for (let i = 0; i < count; i++) {
+                  buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * stepFactor;
                   pushTick(m.symbol, Number(buffers[m.symbol].sim.toFixed(m.pip)));
                 }
               });
               simTimer = setInterval(() => {
                 MARKETS.forEach((m) => {
-                  buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * 0.0006;
+                  const stepFactor = m.symbol === 'R_25' ? 0.00018 : 0.0006;
+                  buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * stepFactor;
                   pushTick(m.symbol, Number(buffers[m.symbol].sim.toFixed(m.pip)));
                 });
               }, 950);
@@ -1217,6 +1340,32 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           return;
         }
         connecting = false;
+      }
+
+      async function ensureR25HistorySeed() {
+        await new Promise((r) => setTimeout(r, 1500));
+        if (!running || buffers['R_25'].prices.length >= 180) return;
+        try {
+          await new Promise((resolve) => {
+            const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
+            const t = setTimeout(() => { try { pub.close(); } catch {} resolve(); }, 5000);
+            pub.onopen = () => {
+              pub.send(JSON.stringify({ req_id: 1, ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
+            };
+            pub.onmessage = (ev) => {
+              try {
+                const d = JSON.parse(ev.data);
+                if (d.history && Array.isArray(d.history.prices) && buffers['R_25'].prices.length < 180) {
+                  seedHistory('R_25', d.history.prices.map(Number));
+                }
+              } catch {}
+              clearTimeout(t);
+              try { pub.close(); } catch {}
+              resolve();
+            };
+            pub.onerror = () => { clearTimeout(t); resolve(); };
+          });
+        } catch {}
       }
 
       async function startSession() {
@@ -1235,6 +1384,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         activeRecoveryTrade = null;
         recoveryGateText = '';
         lastGateLogTag = '';
+        calmStreak = 0;
         el('startBtn').textContent = 'Stop Engine';
         el('startBtn').classList.add('stop');
 
@@ -1258,6 +1408,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             if (state.lossPool > 0) {
               if (buffers['R_25'].prices.length > 0) void runRecoveryCycle();
             } else {
+              recoveryGateText = '';
+              lastGateLogTag = '';
+              calmStreak = 0;
               const pick = rows.find((r) => r.contract && r.def.symbol !== state.avoidSymbol) || rows.find((r) => r.contract);
               if (pick) void runOneCycle(pick);
             }
@@ -1274,6 +1427,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         activeRecoveryTrade = null;
         recoveryGateText = '';
         lastGateLogTag = '';
+        calmStreak = 0;
         if (worker) { worker.postMessage('stop'); worker.terminate(); worker = null; }
         clearTransport();
         while (waiters.length) waiters.pop();
@@ -1317,6 +1471,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         activeRecoveryTrade = null;
         recoveryGateText = '';
         lastGateLogTag = '';
+        calmStreak = 0;
         state.avoidSymbol = null; state.cooldownUntil = 0;
         if (mode === 'paper') state.balance = 1000;
         el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';

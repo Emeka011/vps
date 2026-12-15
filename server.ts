@@ -469,6 +469,9 @@ class CloudBotEngine {
   private wasInScheduleWindow = false;
   private recoveryRoundCount = 0;
   private lastGateLogTag = '';
+  private r25TickSeq = 0;
+  private lastAssessedR25Seq = -1;
+  private calmStreak = 0;
   tpNextRunAt: number | null = null;
   activeRecoveryTrade: ActiveRecoveryTrade | null = null;
   recoveryGateText = '';
@@ -731,25 +734,46 @@ class CloudBotEngine {
     }
   }
 
+  private seedHistory(sym: string, quotes: number[]): void {
+    const b = this.buffers[sym];
+    if (!b || !Array.isArray(quotes) || quotes.length === 0) return;
+    const maxLen = sym === 'R_25' ? 360 : 150;
+    const valid = quotes.filter((q) => Number.isFinite(q)).slice(-maxLen);
+    if (valid.length === 0) return;
+    b.prices = valid;
+    b.digits = valid.map((q) => {
+      const s = q.toFixed(b.def.pip);
+      return parseInt(s[s.length - 1], 10) || 0;
+    });
+    if (sym === 'R_25') {
+      this.r25TickSeq++;
+      this.calmStreak = 0;
+    }
+  }
+
   private pushTick(sym: string, quote: number): void {
     const b = this.buffers[sym];
     if (!b || !Number.isFinite(quote)) return;
     b.prices.push(quote);
     const s = quote.toFixed(b.def.pip);
     b.digits.push(parseInt(s[s.length - 1], 10) || 0);
-    if (b.prices.length > 150) {
+    const maxLen = sym === 'R_25' ? 360 : 150;
+    if (b.prices.length > maxLen) {
       b.prices.shift();
       b.digits.shift();
     }
-    if (this.activeRecoveryTrade && sym === 'R_25') {
-      this.activeRecoveryTrade.spot = quote;
-      if (!this.activeRecoveryTrade.statusText.startsWith('Live P/L')) {
-        const inside =
-          quote < this.activeRecoveryTrade.highLevel &&
-          quote > this.activeRecoveryTrade.lowLevel;
-        this.activeRecoveryTrade.statusText = inside
-          ? 'Inside barrier zone'
-          : 'Outside barrier zone';
+    if (sym === 'R_25') {
+      this.r25TickSeq++;
+      if (this.activeRecoveryTrade) {
+        this.activeRecoveryTrade.spot = quote;
+        if (!this.activeRecoveryTrade.statusText.startsWith('Live P/L')) {
+          const inside =
+            quote < this.activeRecoveryTrade.highLevel &&
+            quote > this.activeRecoveryTrade.lowLevel;
+          this.activeRecoveryTrade.statusText = inside
+            ? 'Inside barrier zone'
+            : 'Outside barrier zone';
+        }
       }
     }
     this.waiters.slice().forEach((fn) => fn(sym, quote));
@@ -1024,6 +1048,10 @@ class CloudBotEngine {
           if (d.error) p.reject(new Error(d.error.message || 'API error'));
           else p.resolve(d);
         }
+        if (d.history && Array.isArray(d.history.prices)) {
+          const sym = d.echo_req?.ticks_history || 'R_25';
+          this.seedHistory(sym, d.history.prices.map(Number));
+        }
         if (d.tick) {
           this.pushTick(d.tick.symbol || d.tick.underlying_symbol, Number(d.tick.quote));
         }
@@ -1119,6 +1147,12 @@ class CloudBotEngine {
 
         if (!this.running || !this.ws) return;
         MARKETS.forEach((m) => this.ws?.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
+        try {
+          this.ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
+        } catch {
+          // ignore
+        }
+        void this.ensureR25HistorySeed();
         this.connText = `Live · ${envLabel} (Cloud 24/7)`;
         this.log(
           `${envLabel} account connected (${acct || 'API Token'}). Warming 30 ticks for Differs / Accumulator...`
@@ -1128,6 +1162,7 @@ class CloudBotEngine {
           await this.openWs('wss://api.derivws.com/trading/v1/options/ws/public');
           if (!this.running || !this.ws) return;
           MARKETS.forEach((m) => this.ws?.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
+          this.ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
           this.connText = 'Paper · Live Deriv Ticks (Cloud)';
           this.log('Paper Dry-Run connected to Deriv public ticks.');
         } catch {
@@ -1135,14 +1170,17 @@ class CloudBotEngine {
           this.connText = 'Paper · Synthetic Sim (Cloud)';
           this.log('Offline simulator active.');
           MARKETS.forEach((m) => {
-            for (let i = 0; i < 32; i++) {
-              this.buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * 0.0005;
+            const count = m.symbol === 'R_25' ? 200 : 32;
+            const stepFactor = m.symbol === 'R_25' ? 0.00018 : 0.0005;
+            for (let i = 0; i < count; i++) {
+              this.buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * stepFactor;
               this.pushTick(m.symbol, Number(this.buffers[m.symbol].sim.toFixed(m.pip)));
             }
           });
           this.simTimer = setInterval(() => {
             MARKETS.forEach((m) => {
-              this.buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * 0.0006;
+              const stepFactor = m.symbol === 'R_25' ? 0.00018 : 0.0006;
+              this.buffers[m.symbol].sim += (Math.random() - 0.5) * m.seed * stepFactor;
               this.pushTick(m.symbol, Number(this.buffers[m.symbol].sim.toFixed(m.pip)));
             });
           }, 950);
@@ -1155,6 +1193,40 @@ class CloudBotEngine {
       return;
     }
     this.connecting = false;
+  }
+
+  private async ensureR25HistorySeed(): Promise<void> {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (!this.running || this.buffers['R_25'].prices.length >= 180) return;
+    try {
+      await new Promise<void>((resolve) => {
+        const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
+        const t = setTimeout(() => {
+          try { pub.close(); } catch {}
+          resolve();
+        }, 5000);
+        pub.on('open', () => {
+          pub.send(JSON.stringify({ req_id: 1, ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
+        });
+        pub.on('message', (raw) => {
+          try {
+            const d = JSON.parse(String(raw));
+            if (d.history && Array.isArray(d.history.prices) && this.buffers['R_25'].prices.length < 180) {
+              this.seedHistory('R_25', d.history.prices.map(Number));
+            }
+          } catch {}
+          clearTimeout(t);
+          try { pub.close(); } catch {}
+          resolve();
+        });
+        pub.on('error', () => {
+          clearTimeout(t);
+          resolve();
+        });
+      });
+    } catch {
+      // ignore
+    }
   }
 
   private async runOneCycle(candidate: MarketRow): Promise<void> {
@@ -1359,84 +1431,148 @@ class CloudBotEngine {
     }
   }
 
-  private assessR25RecoveryRegime(minBarrier: number): {
+  private assessR25RecoveryRegime(minBarrier: number, durMin: number): {
     ok: boolean;
     tag: string;
     summary: string;
   } {
     const prices = this.buffers['R_25'].prices;
-    const n = prices.length;
-    if (n < 24) {
+    const isNewTick = this.r25TickSeq !== this.lastAssessedR25Seq;
+    this.lastAssessedR25Seq = this.r25TickSeq;
+
+    if (prices.length < 180) {
+      this.calmStreak = 0;
       return {
         ok: false,
         tag: 'warmup',
-        summary: `Warming R_25 ticks (${n}/24) before Ends Between recovery`,
+        summary: `Loading R_25 range history (${prices.length}/180 ticks) before recovery`,
       };
     }
 
-    const deltas: number[] = [];
-    for (let i = 1; i < n; i++) deltas.push(Math.abs(prices[i] - prices[i - 1]));
-    const avgDelta = deltas.reduce((a, c) => a + c, 0) / deltas.length || 0.001;
-    const shortDelta = deltas.slice(-10).reduce((a, c) => a + c, 0) / 10;
-    const atr = Number((shortDelta / avgDelta).toFixed(2));
-    const recentMaxJump = Math.max(...deltas.slice(-10));
+    const p = prices.slice(-300);
+    const m = p.length;
+    const d: number[] = [];
+    for (let i = 1; i < m; i++) d.push(Math.abs(p[i] - p[i - 1]));
 
-    const erWindow = Math.min(20, n - 1);
-    const erNet = Math.abs(prices[n - 1] - prices[n - 1 - erWindow]);
-    const erPath = deltas.slice(-erWindow).reduce((a, c) => a + c, 0);
-    const er = erPath > 0 ? Number((erNet / erPath).toFixed(2)) : 1;
+    const er = (w: number) => {
+      const win = Math.min(w, m - 1);
+      const path = d.slice(-win).reduce((a, c) => a + c, 0);
+      return path > 0 ? Math.abs(p[m - 1] - p[m - 1 - win]) / path : 1;
+    };
+    const span = (w: number) => {
+      const sl = p.slice(-Math.min(w, m));
+      return Math.max(...sl) - Math.min(...sl);
+    };
+    const sma = (w: number) => {
+      const sl = p.slice(-Math.min(w, m));
+      return sl.reduce((a, c) => a + c, 0) / sl.length;
+    };
+    const std = (w: number) => {
+      const sl = p.slice(-Math.min(w, m));
+      const avg = sl.reduce((a, c) => a + c, 0) / sl.length;
+      return Math.sqrt(sl.reduce((a, c) => a + (c - avg) * (c - avg), 0) / sl.length);
+    };
+    const slopeProj = (w: number) => {
+      const sl = p.slice(-Math.min(w, m));
+      const len = sl.length;
+      const mx = (len - 1) / 2;
+      const my = sl.reduce((a, c) => a + c, 0) / len;
+      let num = 0;
+      let den = 0;
+      for (let k = 0; k < len; k++) {
+        num += (k - mx) * (sl[k] - my);
+        den += (k - mx) * (k - mx);
+      }
+      return Math.abs(num / (den || 1)) * len;
+    };
 
-    const driftWindow = Math.min(15, n - 1);
-    const drift15 = Number(Math.abs(prices[n - 1] - prices[n - 1 - driftWindow]).toFixed(3));
+    const r1: number[] = [];
+    for (let k = m - 120; k < m; k++) r1.push(p[k] - p[k - 1]);
+    const v1 = r1.reduce((a, c) => a + c * c, 0) / r1.length || 1e-6;
+    const vr = (q: number, winLen: number) => {
+      const rq: number[] = [];
+      const start = Math.max(q, m - winLen);
+      for (let k = start; k < m; k++) rq.push(p[k] - p[k - q]);
+      const vq = rq.reduce((a, c) => a + c * c, 0) / (rq.length || 1);
+      return vq / (q * v1);
+    };
 
-    const spanSlice = prices.slice(-Math.min(35, n));
-    const recentSpan = Number((Math.max(...spanSlice) - Math.min(...spanSlice)).toFixed(3));
-
-    const maxAllowedJump = Math.min(avgDelta * 2.4, minBarrier * 0.22);
-    const maxAllowedDrift = minBarrier * 0.38;
-    const maxAllowedSpan = minBarrier * 1.45;
-    const metrics = `ATR ${atr.toFixed(2)}x · Trend ER ${er.toFixed(2)} · Drift ${drift15.toFixed(3)}`;
-
-    if (recentMaxJump > maxAllowedJump) {
-      return {
-        ok: false,
-        tag: 'spike',
-        summary: `Waiting calm R_25: spike jump ${recentMaxJump.toFixed(3)} > ${maxAllowedJump.toFixed(3)} (${metrics})`,
-      };
+    const horizonTicks = Math.min(150, Math.max(30, Math.round(durMin * 30)));
+    let pw = 0;
+    let pn = 0;
+    const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+    for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
+      pn++;
+      if (Math.abs(p[k + horizonTicks] - p[k]) < minBarrier) pw++;
     }
-    if (atr > 1.02) {
-      return {
-        ok: false,
-        tag: 'atr',
-        summary: `Waiting calm R_25: elevated volatility ATR ${atr.toFixed(2)}x > 1.02x (${metrics})`,
-      };
+    const pwr = pn > 0 ? pw / pn : 0;
+
+    const vr10 = vr(10, 120);
+    const vr20 = vr(20, 150);
+    const vr30 = vr(30, 180);
+    const er30 = er(30);
+    const er60 = er(60);
+    const er180 = er(180);
+    const std60 = std(60);
+    const sp60 = span(60);
+    const sp120 = span(120);
+    const slope30 = slopeProj(30);
+    const slope60 = slopeProj(60);
+    const emaGap = Math.abs(sma(12) - sma(60));
+    const emaMacro = Math.abs(sma(30) - sma(150));
+    const jump12 = Math.max(...d.slice(-12));
+    const drift6 = Math.abs(p[m - 1] - p[m - 7]);
+    const s60 = p.slice(-60);
+    const center60 = Math.abs(p[m - 1] - (Math.max(...s60) + Math.min(...s60)) / 2);
+
+    const metrics = `VR20 ${vr20.toFixed(2)} · ER60 ${er60.toFixed(2)} · Span ${sp60.toFixed(2)} · Hit ${Math.round(pwr * 100)}%`;
+
+    if (jump12 > minBarrier * 0.21) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'spike', summary: `Blocked spike (${jump12.toFixed(3)} > ${(minBarrier * 0.21).toFixed(3)}) · ${metrics}` };
     }
-    if (er > 0.42) {
-      return {
-        ok: false,
-        tag: 'trend',
-        summary: `Waiting calm R_25: directional trend ER ${er.toFixed(2)} > 0.42 (${metrics})`,
-      };
+    if (drift6 > minBarrier * 0.24) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'surge', summary: `Blocked active 12s surge (${drift6.toFixed(3)}) · ${metrics}` };
     }
-    if (drift15 > maxAllowedDrift) {
-      return {
-        ok: false,
-        tag: 'drift',
-        summary: `Waiting calm R_25: rapid drift ${drift15.toFixed(3)} > ${maxAllowedDrift.toFixed(3)} (${metrics})`,
-      };
+    if (er30 > 0.28 || er60 > 0.22 || er180 > 0.20) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'trend_er', summary: `Blocked trending R_25 (ER ${er30.toFixed(2)}/${er60.toFixed(2)}/${er180.toFixed(2)}) · ${metrics}` };
     }
-    if (recentSpan > maxAllowedSpan) {
-      return {
-        ok: false,
-        tag: 'span',
-        summary: `Waiting calm R_25: wide 70s swing ${recentSpan.toFixed(3)} > ${maxAllowedSpan.toFixed(3)} (${metrics})`,
-      };
+    if (slope30 > minBarrier * 0.28 || slope60 > minBarrier * 0.33) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'slope', summary: `Blocked directional slope (${slope30.toFixed(2)}/${slope60.toFixed(2)}) · ${metrics}` };
+    }
+    if (emaGap > minBarrier * 0.18 || emaMacro > minBarrier * 0.25) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'ema', summary: `Blocked MA divergence (${emaGap.toFixed(2)}/${emaMacro.toFixed(2)}) · ${metrics}` };
+    }
+    if (vr10 > 0.70 || vr20 > 0.65 || vr30 > 0.74) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'vr', summary: `Waiting mean-reverting range (VR ${vr10.toFixed(2)}/${vr20.toFixed(2)}/${vr30.toFixed(2)}) · ${metrics}` };
+    }
+    if (std60 > minBarrier * 0.27 || sp60 > minBarrier * 1.075 || sp120 > minBarrier * 1.525) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'vol', summary: `Blocked wide volatility (SD ${std60.toFixed(2)}, Box ${sp60.toFixed(2)}/${sp120.toFixed(2)}) · ${metrics}` };
+    }
+    if (pwr < 0.94) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'pwr', summary: `Waiting recent range stability (Hit ${Math.round(pwr * 100)}% < 94%) · ${metrics}` };
+    }
+    if (center60 > minBarrier * 0.28) {
+      this.calmStreak = 0;
+      return { ok: false, tag: 'edge', summary: `Waiting mid-range centering (offset ${center60.toFixed(2)}) · ${metrics}` };
+    }
+
+    if (isNewTick) this.calmStreak++;
+    if (this.calmStreak < 3) {
+      return { ok: false, tag: 'confirm', summary: `Confirming quiet range (${this.calmStreak}/3 ticks) · ${metrics}` };
     }
 
     return {
       ok: true,
       tag: 'calm',
-      summary: `Calm R_25 confirmed (${metrics})`,
+      summary: `Quiet range locked (3/3 · ${metrics})`,
     };
   }
 
@@ -1539,7 +1675,7 @@ class CloudBotEngine {
     const loMag = parseBarrierMagnitude(this.config.recoveryLowBarrier, 2.0);
     const minBarrier = Math.min(hiMag, loMag);
 
-    const regime = this.assessR25RecoveryRegime(minBarrier);
+    const regime = this.assessR25RecoveryRegime(minBarrier, durMin);
     this.recoveryGateText = regime.summary;
     if (!regime.ok) {
       if (this.lastGateLogTag !== regime.tag) {
@@ -1549,6 +1685,7 @@ class CloudBotEngine {
       return;
     }
     this.lastGateLogTag = '';
+    this.calmStreak = 0;
 
     const highOffset = hiMag;
     const lowOffset = -loMag;
@@ -1752,6 +1889,7 @@ class CloudBotEngine {
 
       if (profit >= 0) {
         this.lossPool = Math.max(0, r2(this.lossPool - profit));
+        this.calmStreak = 0;
         if (this.lossPool === 0) {
           this.step = 0;
           this.recoveryGateText = '';
@@ -1763,15 +1901,16 @@ class CloudBotEngine {
             `Recovery #${roundNum} PARTIAL (+$${profit.toFixed(2)}) -> Remaining pool $${this.lossPool.toFixed(2)}`
           );
         }
+        this.cooldownUntil = Date.now() + 3000;
       } else {
         this.lossPool = r2(this.lossPool + Math.abs(profit));
         this.step = stepUsed + 1;
+        this.calmStreak = 0;
+        this.cooldownUntil = Date.now() + 45000;
         this.log(
-          `Recovery #${roundNum} LOSS (-$${Math.abs(profit).toFixed(2)}) -> Pool increased to $${this.lossPool.toFixed(2)} (S${this.step})`
+          `Recovery #${roundNum} LOSS (-$${Math.abs(profit).toFixed(2)}) -> Pool $${this.lossPool.toFixed(2)} (S${this.step}) · Cooling 45s for calm range`
         );
       }
-
-      this.cooldownUntil = Date.now() + 3000;
 
       if (this.pnl >= tp) {
         if (this.config.tpCooldownMinutes > 0) {
@@ -1899,6 +2038,7 @@ class CloudBotEngine {
     this.activeRecoveryTrade = null;
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
+    this.calmStreak = 0;
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
       this.loopTimer = null;
@@ -1916,6 +2056,7 @@ class CloudBotEngine {
     this.activeRecoveryTrade = null;
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
+    this.calmStreak = 0;
     this.avoidSymbol = null;
     this.cooldownUntil = 0;
     this.completedScheduleWindowKey = null;
