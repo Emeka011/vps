@@ -1082,7 +1082,7 @@ export default function App() {
               </div>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-              9-layer quiet-range filter (Variance Ratio, slope, box compression, mid-range centering &amp; 3-tick lock) blocks trends &amp; spikes.
+              9-layer quiet-range filter (Variance Ratio, slope, box compression, mid-range centering &amp; 2-tick lock) blocks trends &amp; spikes.
             </p>
           </div>
 

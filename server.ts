@@ -1531,11 +1531,11 @@ class CloudBotEngine {
 
     const metrics = `VR20 ${vr20.toFixed(2)} · ER60 ${er60.toFixed(2)} · Span ${sp60.toFixed(2)} · Hit ${Math.round(pwr * 100)}%`;
 
-    if (jump12 > minBarrier * 0.21) {
+    if (jump12 > minBarrier * 0.23) {
       this.calmStreak = 0;
-      return { ok: false, tag: 'spike', summary: `Blocked spike (${jump12.toFixed(3)} > ${(minBarrier * 0.21).toFixed(3)}) · ${metrics}` };
+      return { ok: false, tag: 'spike', summary: `Blocked spike (${jump12.toFixed(3)} > ${(minBarrier * 0.23).toFixed(3)}) · ${metrics}` };
     }
-    if (drift6 > minBarrier * 0.24) {
+    if (drift6 > minBarrier * 0.26) {
       this.calmStreak = 0;
       return { ok: false, tag: 'surge', summary: `Blocked active 12s surge (${drift6.toFixed(3)}) · ${metrics}` };
     }
@@ -1559,9 +1559,9 @@ class CloudBotEngine {
       this.calmStreak = 0;
       return { ok: false, tag: 'vol', summary: `Blocked wide volatility (SD ${std60.toFixed(2)}, Box ${sp60.toFixed(2)}/${sp120.toFixed(2)}) · ${metrics}` };
     }
-    if (pwr < 0.94) {
+    if (pwr < 0.91) {
       this.calmStreak = 0;
-      return { ok: false, tag: 'pwr', summary: `Waiting recent range stability (Hit ${Math.round(pwr * 100)}% < 94%) · ${metrics}` };
+      return { ok: false, tag: 'pwr', summary: `Waiting recent range stability (Hit ${Math.round(pwr * 100)}% < 91%) · ${metrics}` };
     }
     if (center60 > minBarrier * 0.28) {
       this.calmStreak = 0;
@@ -1569,14 +1569,14 @@ class CloudBotEngine {
     }
 
     if (isNewTick) this.calmStreak++;
-    if (this.calmStreak < 3) {
-      return { ok: false, tag: 'confirm', summary: `Confirming quiet range (${this.calmStreak}/3 ticks) · ${metrics}` };
+    if (this.calmStreak < 2) {
+      return { ok: false, tag: 'confirm', summary: `Confirming quiet range (${this.calmStreak}/2 ticks) · ${metrics}` };
     }
 
     return {
       ok: true,
       tag: 'calm',
-      summary: `Quiet range locked (3/3 · ${metrics})`,
+      summary: `Quiet range locked (2/2 · ${metrics})`,
     };
   }
 
