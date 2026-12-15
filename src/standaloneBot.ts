@@ -276,6 +276,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let r25TickSeq = 0;
       let lastAssessedR25Seq = -1;
       let calmStreak = 0;
+      let r25HistorySynced = false;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
         step: 0, recRounds: 0, cooldownUntil: 0, busy: false, lastMsg: 0, lastPing: 0, avoidSymbol: null
@@ -389,6 +390,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         if (sym === 'R_25') {
           r25TickSeq++;
           calmStreak = 0;
+          r25HistorySynced = true;
         }
       }
 
@@ -1263,6 +1265,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       async function connectTransport() {
         if (!running || connecting) return;
         connecting = true;
+        r25HistorySynced = false;
+        calmStreak = 0;
         clearTransport();
         try {
           if (mode === 'live') {
@@ -1344,7 +1348,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       async function ensureR25HistorySeed() {
         await new Promise((r) => setTimeout(r, 1500));
-        if (!running || buffers['R_25'].prices.length >= 180) return;
+        if (!running || r25HistorySynced) return;
         try {
           await new Promise((resolve) => {
             const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
@@ -1355,7 +1359,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             pub.onmessage = (ev) => {
               try {
                 const d = JSON.parse(ev.data);
-                if (d.history && Array.isArray(d.history.prices) && buffers['R_25'].prices.length < 180) {
+                if (d.history && Array.isArray(d.history.prices) && !r25HistorySynced) {
                   seedHistory('R_25', d.history.prices.map(Number));
                 }
               } catch {}
@@ -1385,6 +1389,11 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         recoveryGateText = '';
         lastGateLogTag = '';
         calmStreak = 0;
+        r25HistorySynced = false;
+        MARKETS.forEach((m) => {
+          buffers[m.symbol].prices = [];
+          buffers[m.symbol].digits = [];
+        });
         el('startBtn').textContent = 'Stop Engine';
         el('startBtn').classList.add('stop');
 

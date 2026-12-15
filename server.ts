@@ -472,6 +472,7 @@ class CloudBotEngine {
   private r25TickSeq = 0;
   private lastAssessedR25Seq = -1;
   private calmStreak = 0;
+  private r25HistorySynced = false;
   tpNextRunAt: number | null = null;
   activeRecoveryTrade: ActiveRecoveryTrade | null = null;
   recoveryGateText = '';
@@ -748,6 +749,7 @@ class CloudBotEngine {
     if (sym === 'R_25') {
       this.r25TickSeq++;
       this.calmStreak = 0;
+      this.r25HistorySynced = true;
     }
   }
 
@@ -1094,6 +1096,8 @@ class CloudBotEngine {
   private async connectTransport(): Promise<void> {
     if (!this.running || this.connecting) return;
     this.connecting = true;
+    this.r25HistorySynced = false;
+    this.calmStreak = 0;
     this.clearTransport();
 
     try {
@@ -1197,7 +1201,7 @@ class CloudBotEngine {
 
   private async ensureR25HistorySeed(): Promise<void> {
     await new Promise((r) => setTimeout(r, 1500));
-    if (!this.running || this.buffers['R_25'].prices.length >= 180) return;
+    if (!this.running || this.r25HistorySynced) return;
     try {
       await new Promise<void>((resolve) => {
         const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
@@ -1211,7 +1215,7 @@ class CloudBotEngine {
         pub.on('message', (raw) => {
           try {
             const d = JSON.parse(String(raw));
-            if (d.history && Array.isArray(d.history.prices) && this.buffers['R_25'].prices.length < 180) {
+            if (d.history && Array.isArray(d.history.prices) && !this.r25HistorySynced) {
               this.seedHistory('R_25', d.history.prices.map(Number));
             }
           } catch {}
@@ -1972,6 +1976,12 @@ class CloudBotEngine {
     this.activeRecoveryTrade = null;
     this.recoveryGateText = '';
     this.lastGateLogTag = '';
+    this.calmStreak = 0;
+    this.r25HistorySynced = false;
+    MARKETS.forEach((m) => {
+      this.buffers[m.symbol].prices = [];
+      this.buffers[m.symbol].digits = [];
+    });
     this.running = true;
     if (this.loopTimer) {
       clearInterval(this.loopTimer);
