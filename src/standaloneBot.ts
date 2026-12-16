@@ -202,8 +202,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
             </div>
           </div>
-          <div style="font-size:11px;color:var(--muted);line-height:1.4;">Waits for upward/downward R_25 trend breakout (VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~8% yield) with no splitting.</div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.4;">Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.</div>
         </div>
+        <div id="recRiskNote" style="margin-top:8px;font-size:11px;line-height:1.4;padding:7px 9px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--muted);"></div>
       </div>
 
       <button id="startBtn" class="btn" type="button">Start Engine</button>
@@ -430,8 +431,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       el('modeLive').onclick = () => { if (!running) { mode = 'live'; syncUiControls(); } };
       el('stratHybrid').onclick = () => { mainStrategy = 'differ_accu'; syncUiControls(); };
       el('stratDiffer').onclick = () => { mainStrategy = 'differ_only'; syncUiControls(); };
-      el('recEndsBetween').onclick = () => { recoveryStrategy = 'ends_between'; lastGateLogTag = ''; syncUiControls(); };
-      el('recGoesOutside').onclick = () => { recoveryStrategy = 'goes_outside'; lastGateLogTag = ''; syncUiControls(); };
+      el('recEndsBetween').onclick = () => { recoveryStrategy = 'ends_between'; lastGateLogTag = ''; syncUiControls(); renderKpis(); };
+      el('recGoesOutside').onclick = () => { recoveryStrategy = 'goes_outside'; lastGateLogTag = ''; syncUiControls(); renderKpis(); };
       el('envDemo').onclick = () => { if (!running) { accountEnv = 'demo'; syncUiControls(); } };
       el('envReal').onclick = () => { if (!running) { accountEnv = 'real'; syncUiControls(); } };
       el('authPat').onclick = () => {
@@ -688,6 +689,22 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           ? 'Rec $' + state.lossPool.toFixed(2) + ' (S' + state.step + ')'
           : 'Base ($' + baseStake.toFixed(2) + ')';
         stepEl.className = 'k-val mono ' + (state.lossPool > 0 ? 'amber' : '');
+        const noteEl = el('recRiskNote');
+        if (noteEl) {
+          const isOut = recoveryStrategy === 'goes_outside';
+          const estYield = isOut ? 0.094 : 0.186;
+          const estStake = Math.ceil(Number(((baseStake / estYield) * 100).toFixed(6))) / 100;
+          const minSl = r2(baseStake + estStake);
+          if (sl < minSl) {
+            noteEl.style.borderColor = 'var(--amber)';
+            noteEl.style.color = 'var(--amber)';
+            noteEl.textContent = 'SL Warning: 1-shot recovery of a $' + baseStake.toFixed(2) + ' loss needs ~$' + estStake.toFixed(2) + ' stake (Min SL $' + minSl.toFixed(2) + '). Your SL ($' + sl.toFixed(2) + ') would leave unrecovered pool.';
+          } else {
+            noteEl.style.borderColor = 'var(--border)';
+            noteEl.style.color = 'var(--muted)';
+            noteEl.textContent = 'Est. 1-shot stake per $' + baseStake.toFixed(2) + ' loss: ~$' + estStake.toFixed(2) + ' · Min SL for 1 full recovery: $' + minSl.toFixed(2);
+          }
+        }
         renderRecoveryMonitor();
       }
       el('tp').addEventListener('input', renderKpis);
@@ -736,7 +753,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               seedHistory(sym, d.history.prices.map(Number));
             }
             if (d.tick) pushTick(d.tick.symbol || d.tick.underlying_symbol, Number(d.tick.quote));
-            if (d.balance && typeof d.balance.balance === 'number') { state.balance = d.balance.balance; renderKpis(); }
+            if (d.balance && d.balance.balance !== undefined) {
+              const balVal = Number(d.balance.balance);
+              if (Number.isFinite(balVal)) { state.balance = balVal; renderKpis(); }
+            }
           };
           s.onclose = () => {
             if (ws === s) ws = null;
@@ -770,7 +790,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       function calcRecoveryStake(lossPool, yieldRate, remainingRisk) {
         if (remainingRisk < 0.35 || !(yieldRate > 0.01)) return 0;
-        const needed = lossPool > 0 ? Math.ceil((lossPool / yieldRate) * 100) / 100 : 0.35;
+        const needed = lossPool > 0 ? Math.ceil(Number(((lossPool / yieldRate) * 100).toFixed(6))) / 100 : 0.35;
         const target = Math.max(0.35, needed);
         return r2(Math.min(target, remainingRisk));
       }
@@ -779,16 +799,22 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const baseStake = Math.max(0.35, parseFloat(el('stake').value) || 1);
         const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
-        const remainingRisk = r2(sl + state.pnl);
-        if (remainingRisk < 0.35 || state.pnl <= -sl) {
+        const slRemaining = r2(sl + state.pnl);
+        if (slRemaining < 0.35 || state.pnl <= -sl) {
           log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Engine stopped.');
+          stopSession(0);
+          return;
+        }
+        const remainingRisk = (mode === 'live' && state.balance > 0) ? r2(Math.min(slRemaining, state.balance)) : slRemaining;
+        if (remainingRisk < 0.35) {
+          log('Account balance ($' + state.balance.toFixed(2) + ') below $0.35 minimum stake. Engine stopped.');
           stopSession(0);
           return;
         }
 
         state.busy = true;
         try {
-          const stake = r2(Math.min(baseStake, remainingRisk));
+          let stake = r2(Math.min(baseStake, remainingRisk));
           let profit = 0;
 
           if (mode === 'paper') {
@@ -849,7 +875,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               throw new Error('Proposal missing positive return');
             }
 
-            const buy = await sendRpc({ buy: prop.proposal.id, price: stake });
+            const buyPrice = r2(Number(prop.proposal.ask_price || stake));
+            const buy = await sendRpc({ buy: prop.proposal.id, price: buyPrice });
+            if (!buy || !buy.buy || !buy.buy.contract_id) throw new Error('Main order buy failed');
+            stake = r2(Number(buy.buy.buy_price || buyPrice));
             const cid = buy.buy.contract_id;
             const settled = await new Promise((resolve, reject) => {
               let sellTriggered = false;
@@ -1142,19 +1171,32 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const owr = on > 0 ? ow / on : 0;
 
         const maxB = Math.max(hiOut, loOut);
+        const rms10 = rms(10);
         const rms20 = rms(20);
         const rms60 = rms(60);
         const vr10 = vr(10, 120);
         const vr20 = vr(20, 150);
-        const er30 = er(30);
-        const er60 = er(60);
+        const er15 = er(15);
         const sp60 = span(60);
+        const d10 = p[m - 1] - p[m - 11];
+        const d30 = p[m - 1] - p[m - 31];
+        const d60 = p[m - 1] - p[m - 61];
+        const dirAligned = (d10 > 0 && d30 > 0 && d60 > 0) || (d10 < 0 && d30 < 0 && d60 < 0);
+        const dirLabel = d10 > 0 ? 'UP' : d10 < 0 ? 'DOWN' : 'FLAT';
 
-        const metrics = 'VR20 ' + vr20.toFixed(2) + ' · ER ' + er30.toFixed(2) + '/' + er60.toFixed(2) + ' · RMS ' + rms20.toFixed(3) + ' · Touch ' + Math.round(owr * 100) + '%';
+        const metrics = dirLabel + ' · VR20 ' + vr20.toFixed(2) + ' · ER15 ' + er15.toFixed(2) + ' · RMS10 ' + rms10.toFixed(3) + ' · Touch ' + Math.round(owr * 100) + '%';
 
-        if (rms20 < maxB * 0.166 || rms60 < maxB * 0.150) {
+        if (!dirAligned) {
           outsideTrendStreak = 0;
-          return { ok: false, tag: 'out_slow', summary: 'Waiting faster breakout velocity (' + metrics + ')' };
+          return { ok: false, tag: 'out_dir', summary: 'Waiting aligned up/down trend (' + metrics + ')' };
+        }
+        if (rms10 < maxB * 0.19 || rms20 < maxB * 0.21 || rms60 < maxB * 0.18) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_slow', summary: 'Waiting live breakout velocity (' + metrics + ')' };
+        }
+        if (er15 < 0.22) {
+          outsideTrendStreak = 0;
+          return { ok: false, tag: 'out_er', summary: 'Waiting crisp trend push ER15 >= 0.22 (' + metrics + ')' };
         }
         if (vr10 < 1.25 || vr20 < 1.35) {
           outsideTrendStreak = 0;
@@ -1273,9 +1315,15 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
         const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
-        const remainingRisk = r2(sl + state.pnl);
-        if (remainingRisk < 0.35 || state.pnl <= -sl) {
+        const slRemaining = r2(sl + state.pnl);
+        if (slRemaining < 0.35 || state.pnl <= -sl) {
           log('Stop Loss limit reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Engine stopped.');
+          stopSession(0);
+          return;
+        }
+        const remainingRisk = (mode === 'live' && state.balance > 0) ? r2(Math.min(slRemaining, state.balance)) : slRemaining;
+        if (remainingRisk < 0.35) {
+          log('Account balance ($' + state.balance.toFixed(2) + ') below $0.35 minimum stake. Engine stopped.');
           stopSession(0);
           return;
         }
@@ -1308,7 +1356,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
         const durMin = isOutside ? durOutMin : durBetweenMin;
         const bar = isOutside ? barOut : barBetween;
-        const targetPoolAmount = state.lossPool;
+        const targetPoolAmount = r2(state.lossPool);
         const contractLabel = isOutside ? 'Goes Outside' : 'Ends Between';
         const roundNum = state.recRounds + 1;
         const stepUsed = Math.max(1, state.step);
@@ -1326,6 +1374,14 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               log('Remaining Stop Loss below $0.35 minimum stake. Engine stopped.');
               stopSession(0);
               return;
+            }
+            while (r2(usedStake * paperYield) < targetPoolAmount && usedStake + 0.01 <= remainingRisk) {
+              usedStake = r2(usedStake + 0.01);
+            }
+            const paperMaxNet = r2(usedStake * paperYield);
+            if (paperMaxNet < targetPoolAmount) {
+              const fullNeeded = calcRecoveryStake(targetPoolAmount, paperYield, 1e9);
+              log('Cap notice: Full 1-shot recovery of $' + targetPoolAmount.toFixed(2) + ' needs $' + fullNeeded.toFixed(2) + ' stake, but Stop Loss ($' + slRemaining.toFixed(2) + ') caps stake at $' + usedStake.toFixed(2) + ' (+$' + paperMaxNet.toFixed(2) + ' max win).');
             }
             expectedPayout = r2(usedStake * (1 + paperYield));
 
@@ -1377,46 +1433,56 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               }
             };
 
-            const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
+            const probeStake = r2(Math.max(0.35, Math.min(5, remainingRisk)));
             let prop = await fetchProposal(probeStake);
             if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Vol 25 ' + contractLabel + ' (' + selectedContract + ') proposal unavailable');
 
-            const probeAsk = Number(prop.proposal.ask_price || probeStake);
-            const probePayout = Number(prop.proposal.payout || 0);
-            const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
-            if (!(yieldRate > 0.01)) {
-              throw new Error(selectedContract + ' payout too low (' + (yieldRate * 100).toFixed(1) + '%)');
+            let qAsk = r2(Number(prop.proposal.ask_price || probeStake));
+            let qPay = r2(Number(prop.proposal.payout || 0));
+            let qYield = qAsk > 0 ? (qPay - qAsk) / qAsk : 0;
+            if (!(qYield > 0.01)) {
+              throw new Error(selectedContract + ' payout too low (' + (qYield * 100).toFixed(1) + '%)');
             }
 
-            usedStake = calcRecoveryStake(targetPoolAmount, yieldRate, remainingRisk);
-            if (usedStake < 0.35) throw new Error('Remaining Stop Loss below $0.35 minimum stake');
+            usedStake = calcRecoveryStake(targetPoolAmount, qYield, remainingRisk);
+            if (usedStake < 0.35) throw new Error('Remaining Stop Loss / balance below $0.35 minimum stake');
 
-            if (Math.abs(usedStake - probeStake) >= 0.01) {
+            if (Math.abs(usedStake - qAsk) >= 0.01) {
               prop = await fetchProposal(usedStake);
               if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Recovery ' + selectedContract + ' proposal unavailable');
+            }
 
-              const ask2 = Number(prop.proposal.ask_price || usedStake);
-              const pay2 = Number(prop.proposal.payout || 0);
-              const yield2 = ask2 > 0 ? (pay2 - ask2) / ask2 : 0;
-              const net2 = r2(pay2 - ask2);
-              if (yield2 > 0.01 && net2 < targetPoolAmount && usedStake < remainingRisk) {
-                let refinedStake = calcRecoveryStake(targetPoolAmount, yield2, remainingRisk);
-                if (refinedStake <= usedStake) {
-                  const extra = Math.max(0.01, Math.ceil(((targetPoolAmount - net2) / yield2) * 100) / 100);
-                  refinedStake = r2(Math.min(remainingRisk, usedStake + extra));
-                }
-                if (Math.abs(refinedStake - usedStake) >= 0.01) {
-                  usedStake = refinedStake;
-                  prop = await fetchProposal(usedStake);
-                  if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined ' + selectedContract + ' proposal unavailable');
-                }
+            for (let pass = 0; pass < 5; pass++) {
+              qAsk = r2(Number(prop.proposal.ask_price || usedStake));
+              qPay = r2(Number(prop.proposal.payout || 0));
+              const qNet = r2(qPay - qAsk);
+              qYield = qAsk > 0 ? (qPay - qAsk) / qAsk : qYield;
+              if (qNet >= targetPoolAmount || usedStake >= remainingRisk || !(qYield > 0.01)) {
+                break;
               }
+              const deficit = r2(targetPoolAmount - qNet);
+              const stepUp = Math.max(0.01, Math.ceil(Number(((deficit / qYield) * 100).toFixed(6))) / 100);
+              const fromYield = calcRecoveryStake(targetPoolAmount, qYield, remainingRisk);
+              const nextStake = r2(Math.min(remainingRisk, Math.max(fromYield, usedStake + stepUp)));
+              if (nextStake <= usedStake) break;
+              usedStake = nextStake;
+              prop = await fetchProposal(usedStake);
+              if (!prop || !prop.proposal || !prop.proposal.id) throw new Error('Refined ' + selectedContract + ' proposal unavailable');
             }
 
             const quotedAsk = r2(Number(prop.proposal.ask_price || usedStake));
             expectedPayout = r2(Number(prop.proposal.payout || 0));
+            const expectedNet = r2(expectedPayout - quotedAsk);
+            const finalYield = quotedAsk > 0 ? expectedNet / quotedAsk : qYield;
             if (quotedAsk > r2(remainingRisk + 0.02)) {
-              throw new Error('Quoted stake ($' + quotedAsk.toFixed(2) + ') exceeds remaining Stop Loss ($' + remainingRisk.toFixed(2) + ')');
+              throw new Error('Quoted stake ($' + quotedAsk.toFixed(2) + ') exceeds remaining risk ($' + remainingRisk.toFixed(2) + ')');
+            }
+
+            if (expectedNet < targetPoolAmount) {
+              const fullNeeded = calcRecoveryStake(targetPoolAmount, Math.max(0.015, finalYield), 1e9);
+              const capByBalance = mode === 'live' && state.balance > 0 && state.balance < slRemaining;
+              const capReason = capByBalance ? ('Balance ($' + state.balance.toFixed(2) + ')') : ('Stop Loss ($' + slRemaining.toFixed(2) + ' remaining)');
+              log('Cap notice: Full 1-shot recovery of $' + targetPoolAmount.toFixed(2) + ' needs ~$' + fullNeeded.toFixed(2) + ' stake, but ' + capReason + ' caps stake at $' + quotedAsk.toFixed(2) + ' (+$' + expectedNet.toFixed(2) + ' max win, leaving $' + r2(targetPoolAmount - expectedNet).toFixed(2) + ').');
             }
 
             const preBuyCheck = isOutside
@@ -1427,12 +1493,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               throw new Error('Market shifted before buy (' + preBuyCheck.summary + ')');
             }
 
-            const pctStr = quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
+            const pctStr = quotedAsk > 0 ? ((expectedNet / quotedAsk) * 100).toFixed(1) : '0.0';
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + quotedAsk.toFixed(2) + ' (+$' + expectedNet.toFixed(2) + ' / +' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
 
             const buyRes = await sendRpc({ buy: prop.proposal.id, price: quotedAsk });
             if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error(selectedContract + ' buy failed');
-            usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
+            usedStake = r2(Number(buyRes.buy.buy_price || quotedAsk));
 
             const propSpot = Number(prop.proposal.spot);
             const entrySpot = Number.isFinite(propSpot) && propSpot > 0 ? propSpot : (r25.prices[r25.prices.length - 1] || currentSpot);

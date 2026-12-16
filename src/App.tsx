@@ -1211,10 +1211,52 @@ export default function App() {
                   </div>
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-                  Waits for upward/downward R_25 trend breakout (VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~8% yield) with no splitting.
+                  Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.
                 </p>
               </>
             )}
+
+            {(() => {
+              const estYield = recoveryStrategy === 'goes_outside' ? 0.094 : 0.186;
+              const estStake =
+                Math.ceil(Number(((baseStakeNumeric / estYield) * 100).toFixed(6))) / 100;
+              const minSl = Math.round((baseStakeNumeric + estStake + Number.EPSILON) * 100) / 100;
+              const slTooLow = slNumeric < minSl;
+              return (
+                <div
+                  className={`mt-2.5 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+                    slTooLow
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-[#1e293b] bg-slate-50 dark:bg-[#0b1120] text-slate-600 dark:text-[#94a3b8]'
+                  }`}
+                >
+                  {slTooLow ? (
+                    <>
+                      SL Warning: 1-shot recovery of a{' '}
+                      <span className="font-mono-tabular font-semibold">
+                        ${baseStakeNumeric.toFixed(2)}
+                      </span>{' '}
+                      loss needs ~
+                      <span className="font-mono-tabular font-semibold">
+                        ${estStake.toFixed(2)}
+                      </span>{' '}
+                      stake (Min SL{' '}
+                      <span className="font-mono-tabular font-semibold">${minSl.toFixed(2)}</span>).
+                      Your SL (${slNumeric.toFixed(2)}) would cap the stake and leave unrecovered pool.
+                    </>
+                  ) : (
+                    <>
+                      Est. 1-shot stake per ${baseStakeNumeric.toFixed(2)} loss: ~
+                      <span className="font-mono-tabular font-semibold">
+                        ${estStake.toFixed(2)}
+                      </span>{' '}
+                      · Min SL for 1 full recovery:{' '}
+                      <span className="font-mono-tabular font-semibold">${minSl.toFixed(2)}</span>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">

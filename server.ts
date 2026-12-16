@@ -217,7 +217,10 @@ function calcRecoveryStake(
   remainingRisk: number
 ): number {
   if (remainingRisk < 0.35 || !(yieldRate > 0.01)) return 0;
-  const needed = lossPool > 0 ? Math.ceil((lossPool / yieldRate) * 100) / 100 : 0.35;
+  const needed =
+    lossPool > 0
+      ? Math.ceil(Number(((lossPool / yieldRate) * 100).toFixed(6))) / 100
+      : 0.35;
   const target = Math.max(0.35, needed);
   return r2(Math.min(target, remainingRisk));
 }
@@ -1142,8 +1145,11 @@ class CloudBotEngine {
         if (d.tick) {
           this.pushTick(d.tick.symbol || d.tick.underlying_symbol, Number(d.tick.quote));
         }
-        if (d.balance && typeof d.balance.balance === 'number') {
-          this.balance = d.balance.balance;
+        if (d.balance && d.balance.balance !== undefined) {
+          const balVal = Number(d.balance.balance);
+          if (Number.isFinite(balVal)) {
+            this.balance = balVal;
+          }
         }
       });
       s.on('close', () => {
@@ -1322,10 +1328,20 @@ class CloudBotEngine {
     const baseStake = Math.max(0.35, this.config.stake);
     const tp = Math.max(0.5, this.config.tp);
     const sl = Math.max(0.35, this.config.sl);
-    const remainingRisk = r2(sl + this.pnl);
+    const slRemaining = r2(sl + this.pnl);
 
-    if (remainingRisk < 0.35 || this.pnl <= -sl) {
+    if (slRemaining < 0.35 || this.pnl <= -sl) {
       this.log(`Stop Loss reached (-$${Math.abs(this.pnl).toFixed(2)}). Engine stopped.`);
+      this.stop('sl');
+      return;
+    }
+
+    const remainingRisk =
+      this.config.mode === 'live' && this.balance > 0
+        ? r2(Math.min(slRemaining, this.balance))
+        : slRemaining;
+    if (remainingRisk < 0.35) {
+      this.log(`Account balance ($${this.balance.toFixed(2)}) below $0.35 minimum stake. Engine stopped.`);
       this.stop('sl');
       return;
     }
@@ -1416,7 +1432,10 @@ class CloudBotEngine {
           }
         }
 
-        const buy = await this.sendRpc({ buy: prop.proposal.id, price: stake });
+        const buyPrice = r2(Number(prop.proposal.ask_price || stake));
+        const buy = await this.sendRpc({ buy: prop.proposal.id, price: buyPrice });
+        if (!buy?.buy?.contract_id) throw new Error('Main order buy failed');
+        stake = r2(Number(buy.buy.buy_price || buyPrice));
         const cid = buy.buy.contract_id;
         const settled = await new Promise<any>((resolve, reject) => {
           let sellTriggered = false;
@@ -1752,19 +1771,35 @@ class CloudBotEngine {
     const owr = on > 0 ? ow / on : 0;
 
     const maxB = Math.max(hiOut, loOut);
+    const rms10 = rms(10);
     const rms20 = rms(20);
     const rms60 = rms(60);
     const vr10 = vr(10, 120);
     const vr20 = vr(20, 150);
+    const er15 = er(15);
     const er30 = er(30);
     const er60 = er(60);
     const sp60 = span(60);
+    const d10 = p[m - 1] - p[m - 11];
+    const d30 = p[m - 1] - p[m - 31];
+    const d60 = p[m - 1] - p[m - 61];
+    const dirAligned =
+      (d10 > 0 && d30 > 0 && d60 > 0) || (d10 < 0 && d30 < 0 && d60 < 0);
+    const dirLabel = d10 > 0 ? 'UP' : d10 < 0 ? 'DOWN' : 'FLAT';
 
-    const metrics = `VR20 ${vr20.toFixed(2)} · ER ${er30.toFixed(2)}/${er60.toFixed(2)} · RMS ${rms20.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
+    const metrics = `${dirLabel} · VR20 ${vr20.toFixed(2)} · ER15 ${er15.toFixed(2)} · RMS10 ${rms10.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
 
-    if (rms20 < maxB * 0.166 || rms60 < maxB * 0.150) {
+    if (!dirAligned) {
       this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_slow', summary: `Waiting faster breakout velocity (${metrics})` };
+      return { ok: false, tag: 'out_dir', summary: `Waiting aligned up/down trend (${metrics})` };
+    }
+    if (rms10 < maxB * 0.19 || rms20 < maxB * 0.21 || rms60 < maxB * 0.18) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_slow', summary: `Waiting live breakout velocity (${metrics})` };
+    }
+    if (er15 < 0.22) {
+      this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_er', summary: `Waiting crisp trend push ER15 >= 0.22 (${metrics})` };
     }
     if (vr10 < 1.25 || vr20 < 1.35) {
       this.outsideTrendStreak = 0;
@@ -1909,11 +1944,23 @@ class CloudBotEngine {
 
     const tp = Math.max(0.5, this.config.tp);
     const sl = Math.max(0.35, this.config.sl);
-    const remainingRisk = r2(sl + this.pnl);
+    const slRemaining = r2(sl + this.pnl);
 
-    if (remainingRisk < 0.35 || this.pnl <= -sl) {
+    if (slRemaining < 0.35 || this.pnl <= -sl) {
       this.log(
         `Stop Loss limit reached (-$${Math.abs(this.pnl).toFixed(2)}). Engine stopped.`
+      );
+      this.stop('sl');
+      return;
+    }
+
+    const remainingRisk =
+      this.config.mode === 'live' && this.balance > 0
+        ? r2(Math.min(slRemaining, this.balance))
+        : slRemaining;
+    if (remainingRisk < 0.35) {
+      this.log(
+        `Account balance ($${this.balance.toFixed(2)}) below $0.35 minimum stake. Engine stopped.`
       );
       this.stop('sl');
       return;
@@ -1954,7 +2001,7 @@ class CloudBotEngine {
     const lowOffset = -loMag;
     const highStr = `+${hiMag.toFixed(3)}`;
     const lowStr = `-${loMag.toFixed(3)}`;
-    const targetPoolAmount = this.lossPool;
+    const targetPoolAmount = r2(this.lossPool);
     const contractLabel = isOutside ? 'Goes Outside' : 'Ends Between';
     const roundNum = this.recoveryRoundCount + 1;
     const stepUsed = Math.max(1, this.step);
@@ -1972,6 +2019,16 @@ class CloudBotEngine {
           this.log('Remaining Stop Loss below $0.35 minimum stake. Engine stopped.');
           this.stop('sl');
           return;
+        }
+        while (r2(usedStake * paperYield) < targetPoolAmount && usedStake + 0.01 <= remainingRisk) {
+          usedStake = r2(usedStake + 0.01);
+        }
+        const paperMaxNet = r2(usedStake * paperYield);
+        if (paperMaxNet < targetPoolAmount) {
+          const fullNeeded = calcRecoveryStake(targetPoolAmount, paperYield, 1e9);
+          this.log(
+            `Cap notice: Full 1-shot recovery of $${targetPoolAmount.toFixed(2)} needs $${fullNeeded.toFixed(2)} stake, but Stop Loss ($${slRemaining.toFixed(2)}) caps stake at $${usedStake.toFixed(2)} (+$${paperMaxNet.toFixed(2)} max win).`
+          );
         }
         expectedPayout = r2(usedStake * (1 + paperYield));
 
@@ -2041,49 +2098,67 @@ class CloudBotEngine {
           }
         };
 
-        const probeStake = r2(Math.max(0.35, Math.min(1, remainingRisk)));
+        const probeStake = r2(Math.max(0.35, Math.min(5, remainingRisk)));
         let prop = await fetchProposal(probeStake);
         if (!prop?.proposal?.id) throw new Error(`Vol 25 ${contractLabel} (${selectedContract}) proposal unavailable`);
 
-        const probeAsk = Number(prop.proposal.ask_price || probeStake);
-        const probePayout = Number(prop.proposal.payout || 0);
-        const yieldRate = probeAsk > 0 ? (probePayout - probeAsk) / probeAsk : 0;
-        if (!(yieldRate > 0.01)) {
-          throw new Error(`${selectedContract} payout too low (${(yieldRate * 100).toFixed(1)}%)`);
+        let qAsk = r2(Number(prop.proposal.ask_price || probeStake));
+        let qPay = r2(Number(prop.proposal.payout || 0));
+        let qYield = qAsk > 0 ? (qPay - qAsk) / qAsk : 0;
+        if (!(qYield > 0.01)) {
+          throw new Error(`${selectedContract} payout too low (${(qYield * 100).toFixed(1)}%)`);
         }
 
-        usedStake = calcRecoveryStake(targetPoolAmount, yieldRate, remainingRisk);
+        usedStake = calcRecoveryStake(targetPoolAmount, qYield, remainingRisk);
         if (usedStake < 0.35) {
-          throw new Error('Remaining Stop Loss below $0.35 minimum stake');
+          throw new Error('Remaining Stop Loss / balance below $0.35 minimum stake');
         }
 
-        if (Math.abs(usedStake - probeStake) >= 0.01) {
+        if (Math.abs(usedStake - qAsk) >= 0.01) {
           prop = await fetchProposal(usedStake);
           if (!prop?.proposal?.id) throw new Error(`Recovery ${selectedContract} proposal unavailable`);
+        }
 
-          const ask2 = Number(prop.proposal.ask_price || usedStake);
-          const pay2 = Number(prop.proposal.payout || 0);
-          const yield2 = ask2 > 0 ? (pay2 - ask2) / ask2 : 0;
-          const net2 = r2(pay2 - ask2);
-          if (yield2 > 0.01 && net2 < targetPoolAmount && usedStake < remainingRisk) {
-            let refinedStake = calcRecoveryStake(targetPoolAmount, yield2, remainingRisk);
-            if (refinedStake <= usedStake) {
-              const extra = Math.max(0.01, Math.ceil(((targetPoolAmount - net2) / yield2) * 100) / 100);
-              refinedStake = r2(Math.min(remainingRisk, usedStake + extra));
-            }
-            if (Math.abs(refinedStake - usedStake) >= 0.01) {
-              usedStake = refinedStake;
-              prop = await fetchProposal(usedStake);
-              if (!prop?.proposal?.id) throw new Error(`Refined ${selectedContract} proposal unavailable`);
-            }
+        for (let pass = 0; pass < 5; pass++) {
+          qAsk = r2(Number(prop.proposal.ask_price || usedStake));
+          qPay = r2(Number(prop.proposal.payout || 0));
+          const qNet = r2(qPay - qAsk);
+          qYield = qAsk > 0 ? (qPay - qAsk) / qAsk : qYield;
+          if (qNet >= targetPoolAmount || usedStake >= remainingRisk || !(qYield > 0.01)) {
+            break;
           }
+          const deficit = r2(targetPoolAmount - qNet);
+          const stepUp = Math.max(
+            0.01,
+            Math.ceil(Number(((deficit / qYield) * 100).toFixed(6))) / 100
+          );
+          const fromYield = calcRecoveryStake(targetPoolAmount, qYield, remainingRisk);
+          const nextStake = r2(Math.min(remainingRisk, Math.max(fromYield, usedStake + stepUp)));
+          if (nextStake <= usedStake) break;
+          usedStake = nextStake;
+          prop = await fetchProposal(usedStake);
+          if (!prop?.proposal?.id) throw new Error(`Refined ${selectedContract} proposal unavailable`);
         }
 
         const quotedAsk = r2(Number(prop.proposal.ask_price || usedStake));
         expectedPayout = r2(Number(prop.proposal.payout || 0));
+        const expectedNet = r2(expectedPayout - quotedAsk);
+        const finalYield = quotedAsk > 0 ? expectedNet / quotedAsk : qYield;
         if (quotedAsk > r2(remainingRisk + 0.02)) {
           throw new Error(
-            `Quoted stake ($${quotedAsk.toFixed(2)}) exceeds remaining Stop Loss ($${remainingRisk.toFixed(2)})`
+            `Quoted stake ($${quotedAsk.toFixed(2)}) exceeds remaining risk ($${remainingRisk.toFixed(2)})`
+          );
+        }
+
+        if (expectedNet < targetPoolAmount) {
+          const fullNeeded = calcRecoveryStake(targetPoolAmount, Math.max(0.015, finalYield), 1e9);
+          const capByBalance =
+            this.config.mode === 'live' && this.balance > 0 && this.balance < slRemaining;
+          const capReason = capByBalance
+            ? `Balance ($${this.balance.toFixed(2)})`
+            : `Stop Loss ($${slRemaining.toFixed(2)} remaining)`;
+          this.log(
+            `Cap notice: Full 1-shot recovery of $${targetPoolAmount.toFixed(2)} needs ~$${fullNeeded.toFixed(2)} stake, but ${capReason} caps stake at $${quotedAsk.toFixed(2)} (+$${expectedNet.toFixed(2)} max win, leaving $${r2(targetPoolAmount - expectedNet).toFixed(2)}).`
           );
         }
 
@@ -2096,16 +2171,16 @@ class CloudBotEngine {
         }
 
         const pctStr =
-          quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
+          quotedAsk > 0 ? ((expectedNet / quotedAsk) * 100).toFixed(1) : '0.0';
         this.log(
-          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${activeRegime.summary} -> R_25 ${selectedContract} $${usedStake.toFixed(2)} (+${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
+          `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${activeRegime.summary} -> R_25 ${selectedContract} $${quotedAsk.toFixed(2)} (+$${expectedNet.toFixed(2)} / +${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
         );
 
         const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: quotedAsk });
         if (!buyRes?.buy?.contract_id) {
           throw new Error(`${selectedContract} buy failed`);
         }
-        usedStake = r2(Number(buyRes.buy.buy_price || usedStake));
+        usedStake = r2(Number(buyRes.buy.buy_price || quotedAsk));
 
         const propSpot = Number(prop.proposal.spot);
         const entrySpot =
