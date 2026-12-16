@@ -1773,27 +1773,21 @@ class CloudBotEngine {
     const maxB = Math.max(hiOut, loOut);
     const rms10 = rms(10);
     const rms20 = rms(20);
-    const rms60 = rms(60);
     const vr10 = vr(10, 120);
-    const vr20 = vr(20, 150);
     const er15 = er(15);
-    const er30 = er(30);
-    const er60 = er(60);
     const sp60 = span(60);
     const d10 = p[m - 1] - p[m - 11];
     const d30 = p[m - 1] - p[m - 31];
-    const d60 = p[m - 1] - p[m - 61];
-    const dirAligned =
-      (d10 > 0 && d30 > 0 && d60 > 0) || (d10 < 0 && d30 < 0 && d60 < 0);
+    const dirAligned = (d10 > 0 && d30 > 0) || (d10 < 0 && d30 < 0);
     const dirLabel = d10 > 0 ? 'UP' : d10 < 0 ? 'DOWN' : 'FLAT';
 
-    const metrics = `${dirLabel} · VR20 ${vr20.toFixed(2)} · ER15 ${er15.toFixed(2)} · RMS10 ${rms10.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
+    const metrics = `${dirLabel} · VR10 ${vr10.toFixed(2)} · ER15 ${er15.toFixed(2)} · RMS10 ${rms10.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
 
     if (!dirAligned) {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_dir', summary: `Waiting aligned up/down trend (${metrics})` };
     }
-    if (rms10 < maxB * 0.19 || rms20 < maxB * 0.21 || rms60 < maxB * 0.18) {
+    if (rms10 < maxB * 0.194 || rms20 < maxB * 0.194) {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_slow', summary: `Waiting live breakout velocity (${metrics})` };
     }
@@ -1801,17 +1795,17 @@ class CloudBotEngine {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_er', summary: `Waiting crisp trend push ER15 >= 0.22 (${metrics})` };
     }
-    if (vr10 < 1.25 || vr20 < 1.35) {
+    if (vr10 < 1.05) {
       this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR >= 1.35 (${metrics})` };
+      return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR10 >= 1.05 (${metrics})` };
     }
-    if (sp60 < maxB * 1.55) {
+    if (sp60 < maxB * 1.40) {
       this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_span', summary: `Waiting wider breakout expansion (${metrics})` };
     }
-    if (owr < 0.98) {
+    if (owr < 0.95) {
       this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_hit', summary: `Waiting >=98% outside touch rate (${metrics})` };
+      return { ok: false, tag: 'out_hit', summary: `Waiting >=95% outside touch rate (${metrics})` };
     }
 
     if (peekOnly) {

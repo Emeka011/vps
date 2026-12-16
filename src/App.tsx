@@ -1211,7 +1211,7 @@ export default function App() {
                   </div>
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-                  Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.
+                  Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR10 &ge; 1.05 &amp; 95% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.
                 </p>
               </>
             )}
