@@ -402,7 +402,7 @@ export default function App() {
       demoToken: demoTokenInput.trim() || undefined,
       realToken: realTokenInput.trim() || undefined,
       stake: Math.max(0.35, parseFloat(stakeInput) || 1),
-      tp: Math.max(0.5, parseFloat(tpInput) || 10),
+      tp: Math.max(0.01, parseFloat(tpInput) || 10),
       sl: Math.max(0.35, parseFloat(slInput) || 15),
       tpCooldownSeconds,
       recoveryDurationMin: Math.max(
@@ -552,7 +552,7 @@ export default function App() {
   const hasRealToken = serverState?.config.hasRealToken ?? false;
 
   const baseStakeNumeric = Math.max(0.35, parseFloat(stakeInput) || 1);
-  const tpNumeric = Math.max(0.5, parseFloat(tpInput) || 10);
+  const tpNumeric = Math.max(0.01, parseFloat(tpInput) || 10);
   const slNumeric = Math.max(0.35, parseFloat(slInput) || 15);
 
   const recoveryCountdownText = useMemo(() => {
@@ -1026,8 +1026,8 @@ export default function App() {
               <input
                 id="tp"
                 type="number"
-                step="0.5"
-                min="0.5"
+                step="0.01"
+                min="0.01"
                 value={tpInput}
                 onChange={(e) => setTpInput(e.target.value)}
                 className={`${inputClass} font-mono-tabular`}

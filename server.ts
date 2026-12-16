@@ -348,7 +348,7 @@ function loadInitialConfig(): BotConfig {
     demoToken: envDemoToken,
     realToken: envRealToken,
     stake: Math.max(0.35, Number(process.env.BOT_BASE_STAKE) || 1),
-    tp: Math.max(0.5, Number(process.env.BOT_TP) || 10),
+    tp: Math.max(0.01, Number(process.env.BOT_TP) || 10),
     sl: Math.max(0.35, Number(process.env.BOT_SL) || 15),
     tpCooldownSeconds:
       process.env.BOT_TP_COOLDOWN_SECONDS !== undefined
@@ -408,7 +408,7 @@ function loadInitialConfig(): BotConfig {
       demoToken: savedDemoToken || defaults.demoToken,
       realToken: savedRealToken || defaults.realToken,
       stake: Math.max(0.35, Number(saved.stake) || defaults.stake),
-      tp: Math.max(0.5, Number(saved.tp) || defaults.tp),
+      tp: Math.max(0.01, Number(saved.tp) || defaults.tp),
       sl: Math.max(0.35, Number(saved.sl) || defaults.sl),
       tpCooldownSeconds: loadedTpSeconds,
       recoveryDurationMin:
@@ -672,7 +672,7 @@ class CloudBotEngine {
       this.config.stake = Math.max(0.35, r2(patch.stake));
     }
     if (typeof patch.tp === 'number' && Number.isFinite(patch.tp)) {
-      this.config.tp = Math.max(0.5, r2(patch.tp));
+      this.config.tp = Math.max(0.01, r2(patch.tp));
     }
     if (typeof patch.sl === 'number' && Number.isFinite(patch.sl)) {
       this.config.sl = Math.max(0.35, r2(patch.sl));
@@ -1354,7 +1354,7 @@ class CloudBotEngine {
 
   private async runOneCycle(candidate: MarketRow): Promise<void> {
     const baseStake = Math.max(0.35, this.config.stake);
-    const tp = Math.max(0.5, this.config.tp);
+    const tp = Math.max(0.01, this.config.tp);
     const sl = Math.max(0.35, this.config.sl);
     const slRemaining = r2(sl + this.pnl);
 
@@ -2000,7 +2000,7 @@ class CloudBotEngine {
     const currentSpot = r25Buf.prices[r25Buf.prices.length - 1] || 0;
     if (!(currentSpot > 0)) return;
 
-    const tp = Math.max(0.5, this.config.tp);
+    const tp = Math.max(0.01, this.config.tp);
     const sl = Math.max(0.35, this.config.sl);
     const slRemaining = r2(sl + this.pnl);
 

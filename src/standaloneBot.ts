@@ -143,7 +143,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         </div>
         <div class="field">
           <label for="tp">Take Profit (USD)</label>
-          <input id="tp" type="number" step="0.5" min="0.5" value="10" />
+          <input id="tp" type="number" step="0.01" min="0.01" value="10" />
         </div>
         <div class="field">
           <label for="sl">Stop Loss (USD)</label>
@@ -696,7 +696,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             balNoteEl.textContent = '';
           }
         }
-        const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
+        const tp = Math.max(0.01, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
         el('kTargets').textContent = '+$' + (tp % 1 === 0 ? tp.toFixed(0) : tp.toFixed(2)) + ' / -$' + (sl % 1 === 0 ? sl.toFixed(0) : sl.toFixed(2));
         const baseStake = Math.max(0.35, parseFloat(el('stake').value) || 1);
@@ -824,7 +824,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       async function runOneCycle(candidate) {
         const baseStake = Math.max(0.35, parseFloat(el('stake').value) || 1);
-        const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
+        const tp = Math.max(0.01, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
         const slRemaining = r2(sl + state.pnl);
         if (slRemaining < 0.35 || state.pnl <= -sl) {
@@ -1365,7 +1365,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const currentSpot = r25.prices[r25.prices.length - 1] || 0;
         if (!(currentSpot > 0)) return;
 
-        const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
+        const tp = Math.max(0.01, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
         const slRemaining = r2(sl + state.pnl);
         if (slRemaining < 0.35 || state.pnl <= -sl) {
