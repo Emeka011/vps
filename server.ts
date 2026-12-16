@@ -85,6 +85,7 @@ interface MarketRow {
 
 interface LedgerEntry {
   id: number;
+  ts?: number;
   time: string;
   label: string;
   target: string;
@@ -492,7 +493,7 @@ class CloudBotEngine {
   step = 0;
   marketRows: MarketRow[] = [];
   ledger: LedgerEntry[] = [];
-  logs: Array<{ id: number; text: string }> = [];
+  logs: Array<{ id: number; ts?: number; msg?: string; text: string }> = [];
 
   private ws: WebSocket | null = null;
   private isPat = false;
@@ -534,8 +535,9 @@ class CloudBotEngine {
 
   private log(msg: string): void {
     const id = ++this.seqId;
-    const text = `${new Date().toLocaleTimeString()} · ${msg}`;
-    this.logs = [{ id, text }, ...this.logs].slice(0, 80);
+    const ts = Date.now();
+    const text = `${new Date(ts).toLocaleTimeString()} · ${msg}`;
+    this.logs = [{ id, ts, msg, text }, ...this.logs].slice(0, 80);
   }
 
   private getActiveAccountId(): string {
@@ -1484,10 +1486,12 @@ class CloudBotEngine {
       this.pnl = r2(this.pnl + profit);
       this.balance = r2(this.balance + profit);
 
+      const nowTs = Date.now();
       this.ledger = [
         {
           id: ++this.seqId,
-          time: new Date().toLocaleTimeString(),
+          ts: nowTs,
+          time: new Date(nowTs).toLocaleTimeString(),
           label: candidate.def.label,
           target: candidate.target,
           stake,
@@ -1783,28 +1787,33 @@ class CloudBotEngine {
 
     const metrics = `${dirLabel} · VR10 ${vr10.toFixed(2)} · ER15 ${er15.toFixed(2)} · RMS10 ${rms10.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
 
+    const tol = peekOnly ? 0.90 : 1;
+    const smoothTrendOk =
+      er15 >= 0.40 * tol && rms10 >= maxB * 0.138 * tol && rms20 >= maxB * 0.160 * tol;
+    const sharpBreakoutOk =
+      er15 >= 0.22 * tol && rms10 >= maxB * 0.189 * tol && rms20 >= maxB * 0.189 * tol;
+
     if (!dirAligned) {
-      this.outsideTrendStreak = 0;
+      if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_dir', summary: `Waiting aligned up/down trend (${metrics})` };
     }
-    if (rms10 < maxB * 0.194 || rms20 < maxB * 0.194) {
-      this.outsideTrendStreak = 0;
+    if (!smoothTrendOk && !sharpBreakoutOk) {
+      if (!peekOnly) this.outsideTrendStreak = 0;
+      if (rms10 >= maxB * 0.189 * tol && rms20 >= maxB * 0.189 * tol && er15 < 0.22 * tol) {
+        return { ok: false, tag: 'out_er', summary: `Waiting crisp trend push ER15 >= 0.22 (${metrics})` };
+      }
       return { ok: false, tag: 'out_slow', summary: `Waiting live breakout velocity (${metrics})` };
     }
-    if (er15 < 0.22) {
-      this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_er', summary: `Waiting crisp trend push ER15 >= 0.22 (${metrics})` };
-    }
-    if (vr10 < 1.05) {
-      this.outsideTrendStreak = 0;
+    if (vr10 < 1.05 * tol) {
+      if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_vr', summary: `Waiting trend continuation VR10 >= 1.05 (${metrics})` };
     }
-    if (sp60 < maxB * 1.40) {
-      this.outsideTrendStreak = 0;
+    if (sp60 < maxB * 1.35 * tol) {
+      if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_span', summary: `Waiting wider breakout expansion (${metrics})` };
     }
-    if (owr < 0.95) {
-      this.outsideTrendStreak = 0;
+    if (owr < (peekOnly ? 0.90 : 0.95)) {
+      if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_hit', summary: `Waiting >=95% outside touch rate (${metrics})` };
     }
 
@@ -2221,10 +2230,12 @@ class CloudBotEngine {
       this.pnl = r2(this.pnl + profit);
       this.balance = r2(this.balance + profit);
 
+      const recNowTs = Date.now();
       this.ledger = [
         {
           id: ++this.seqId,
-          time: new Date().toLocaleTimeString(),
+          ts: recNowTs,
+          time: new Date(recNowTs).toLocaleTimeString(),
           label: 'Vol 25',
           target: `${contractLabel} (${lowStr}/${highStr} · ${durMin}m)`,
           stake: usedStake,

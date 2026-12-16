@@ -58,6 +58,7 @@ interface MarketRow {
 
 interface LedgerEntry {
   id: number;
+  ts?: number;
   time: string;
   label: string;
   target: string;
@@ -79,7 +80,7 @@ interface PublicBotState {
   recoveryGateText: string;
   marketRows: MarketRow[];
   ledger: LedgerEntry[];
-  logs: Array<{ id: number; text: string }>;
+  logs: Array<{ id: number; ts?: number; msg?: string; text: string }>;
   config: {
     mode: TradeMode;
     accountEnv: AccountEnv;
@@ -1573,7 +1574,9 @@ export default function App() {
                   ) : (
                     ledger.map((row) => (
                       <tr key={row.id} className="border-b border-slate-200 dark:border-[#1e293b] hover:bg-slate-50 dark:hover:bg-[#1e293b]/30">
-                        <td className="py-2 px-2.5 font-mono-tabular">{row.time}</td>
+                        <td className="py-2 px-2.5 font-mono-tabular">
+                          {row.ts ? new Date(row.ts).toLocaleTimeString() : row.time}
+                        </td>
                         <td className="py-2 px-2.5">{row.label}</td>
                         <td className="py-2 px-2.5">{row.target}</td>
                         <td className="py-2 px-2.5 text-right font-mono-tabular">
@@ -1606,7 +1609,13 @@ export default function App() {
               {logs.length === 0 ? (
                 <div>Ready.</div>
               ) : (
-                logs.map((entry) => <div key={entry.id}>{entry.text}</div>)
+                logs.map((entry) => (
+                  <div key={entry.id}>
+                    {entry.ts && entry.msg
+                      ? `${new Date(entry.ts).toLocaleTimeString()} · ${entry.msg}`
+                      : entry.text}
+                  </div>
+                ))
               )}
             </div>
           </div>
