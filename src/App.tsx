@@ -1212,17 +1212,37 @@ export default function App() {
                   </div>
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-                  Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR10 &ge; 1.05 &amp; 95% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.
+                  Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR10 &ge; 1.05 &amp; 93% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.
                 </p>
               </>
             )}
 
             {(() => {
-              const estYield = recoveryStrategy === 'goes_outside' ? 0.094 : 0.186;
+              const parseMag = (val: string, fb: number) => {
+                const n = parseFloat(String(val || '').replace(/[^\d.-]/g, ''));
+                return Number.isFinite(n) && Math.abs(n) > 0 ? Math.abs(n) : fb;
+              };
+              const isOut = recoveryStrategy === 'goes_outside';
+              const outMinBar = Math.min(
+                parseMag(recOutHighBarrierInput, 0.9),
+                parseMag(recOutLowBarrierInput, 0.9)
+              );
+              const outDur = Math.max(2, Math.round(parseFloat(recOutDurationInput) || 2));
+              const estYield = isOut
+                ? outDur === 2
+                  ? outMinBar >= 1.1
+                    ? 0.25
+                    : outMinBar >= 1.0
+                    ? 0.165
+                    : 0.094
+                  : 0.094
+                : 0.186;
               const estStake =
                 Math.ceil(Number(((baseStakeNumeric / estYield) * 100).toFixed(6))) / 100;
               const minSl = Math.round((baseStakeNumeric + estStake + Number.EPSILON) * 100) / 100;
               const slTooLow = slNumeric < minSl;
+              const recStakeAt1000 =
+                Math.ceil(Number(((baseStakeNumeric / 0.165) * 100).toFixed(6))) / 100;
               return (
                 <div
                   className={`mt-2.5 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
@@ -1243,7 +1263,10 @@ export default function App() {
                       </span>{' '}
                       stake (Min SL{' '}
                       <span className="font-mono-tabular font-semibold">${minSl.toFixed(2)}</span>).
-                      Your SL (${slNumeric.toFixed(2)}) would cap the stake and leave unrecovered pool.
+                      Your SL (${slNumeric.toFixed(2)}) caps the stake and leaves unrecovered pool —{' '}
+                      {isOut && outMinBar < 1.0
+                        ? `raise SL to $${Math.ceil(minSl).toFixed(2)}+, widen barriers to ±1.000 (~$${recStakeAt1000.toFixed(2)}), or use Ends Between.`
+                        : `raise SL to $${Math.ceil(minSl).toFixed(2)}+ so stake is not capped.`}
                     </>
                   ) : (
                     <>
@@ -1406,6 +1429,11 @@ export default function App() {
               <div className="text-xl font-semibold font-mono-tabular">
                 ${balance.toFixed(2)}
               </div>
+              {mode === 'live' && activeRecoveryTrade && (
+                <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-[#94a3b8] mt-0.5">
+                  In trade: ${activeRecoveryTrade.stake.toFixed(2)}
+                </div>
+              )}
             </div>
 
             <div className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] px-4 py-3.5">

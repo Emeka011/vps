@@ -147,7 +147,11 @@ function ensureDataDir(): void {
   }
 }
 
-const r2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
+const r2 = (n: number): number => {
+  if (!Number.isFinite(n)) return 0;
+  const v = Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100;
+  return v === 0 ? 0 : v;
+};
 const cleanAscii = (s: string): string => String(s || '').replace(/[^\x21-\x7E]/g, '').trim();
 
 function isValidTimeHHMM(val: string): boolean {
@@ -521,6 +525,8 @@ class CloudBotEngine {
   private lastAssessedOutSeq = -1;
   private outsideTrendStreak = 0;
   private r25HistorySynced = false;
+  private r25SeedPending = false;
+  private lastR25SeedAttempt = 0;
   tpNextRunAt: number | null = null;
   activeRecoveryTrade: ActiveRecoveryTrade | null = null;
   recoveryGateText = '';
@@ -1150,7 +1156,7 @@ class CloudBotEngine {
         if (d.balance && d.balance.balance !== undefined) {
           const balVal = Number(d.balance.balance);
           if (Number.isFinite(balVal)) {
-            this.balance = balVal;
+            this.balance = r2(balVal);
           }
         }
       });
@@ -1190,6 +1196,8 @@ class CloudBotEngine {
     if (!this.running || this.connecting) return;
     this.connecting = true;
     this.r25HistorySynced = false;
+    this.r25SeedPending = false;
+    this.lastR25SeedAttempt = 0;
     this.calmStreak = 0;
     this.clearTransport();
 
@@ -1230,7 +1238,8 @@ class CloudBotEngine {
           await this.openWs(wsUrl);
           const bal = await this.sendRpc({ balance: 1 });
           if (bal.balance) {
-            this.balance = bal.balance.balance;
+            const bVal = Number(bal.balance.balance);
+            if (Number.isFinite(bVal)) this.balance = r2(bVal);
             this.currency = bal.balance.currency || 'USD';
           }
           this.sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
@@ -1238,8 +1247,10 @@ class CloudBotEngine {
           this.isPat = false;
           await this.openWs(`wss://ws.derivws.com/websockets/v3?app_id=${encodeURIComponent(aid)}`);
           const auth = await this.sendRpc({ authorize: tok });
-          this.balance = auth.authorize.balance;
-          this.currency = auth.authorize.currency || 'USD';
+          const authBal = Number(auth?.authorize?.balance);
+          if (Number.isFinite(authBal)) this.balance = r2(authBal);
+          this.currency = auth?.authorize?.currency || 'USD';
+          this.sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
         }
 
         if (!this.running || !this.ws) return;
@@ -1249,7 +1260,7 @@ class CloudBotEngine {
         } catch {
           // ignore
         }
-        void this.ensureR25HistorySeed();
+        void this.ensureR25HistorySeed(true);
         this.connText = `Live · ${envLabel} (Cloud 24/7)`;
         this.log(
           `${envLabel} account connected (${acct || 'API Token'}). Warming 30 ticks for Differs / Accumulator...`
@@ -1260,6 +1271,7 @@ class CloudBotEngine {
           if (!this.running || !this.ws) return;
           MARKETS.forEach((m) => this.ws?.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
           this.ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
+          void this.ensureR25HistorySeed(true);
           this.connText = 'Paper · Live Deriv Ticks (Cloud)';
           this.log('Paper Dry-Run connected to Deriv public ticks.');
         } catch {
@@ -1292,37 +1304,51 @@ class CloudBotEngine {
     this.connecting = false;
   }
 
-  private async ensureR25HistorySeed(): Promise<void> {
-    await new Promise((r) => setTimeout(r, 1500));
-    if (!this.running || this.r25HistorySynced) return;
+  private async ensureR25HistorySeed(immediate = false): Promise<void> {
+    if (this.r25SeedPending) return;
+    if (!immediate) {
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    if (!this.running || this.r25HistorySynced || this.buffers['R_25'].prices.length >= 180) return;
+    this.r25SeedPending = true;
+    this.lastR25SeedAttempt = Date.now();
     try {
       await new Promise<void>((resolve) => {
+        let done = false;
         const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
-        const t = setTimeout(() => {
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(t);
           try { pub.close(); } catch {}
           resolve();
-        }, 5000);
+        };
+        const t = setTimeout(finish, 7500);
         pub.on('open', () => {
           pub.send(JSON.stringify({ req_id: 1, ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
         });
         pub.on('message', (raw) => {
           try {
             const d = JSON.parse(String(raw));
-            if (d.history && Array.isArray(d.history.prices) && !this.r25HistorySynced) {
-              this.seedHistory('R_25', d.history.prices.map(Number));
+            if (d.history && Array.isArray(d.history.prices) && d.history.prices.length > 0) {
+              if (!this.r25HistorySynced && this.buffers['R_25'].prices.length < 360) {
+                this.seedHistory('R_25', d.history.prices.map(Number));
+              }
+              finish();
+              return;
+            }
+            if (d.error) {
+              finish();
             }
           } catch {}
-          clearTimeout(t);
-          try { pub.close(); } catch {}
-          resolve();
         });
-        pub.on('error', () => {
-          clearTimeout(t);
-          resolve();
-        });
+        pub.on('error', finish);
+        pub.on('close', finish);
       });
     } catch {
       // ignore
+    } finally {
+      this.r25SeedPending = false;
     }
   }
 
@@ -1434,7 +1460,8 @@ class CloudBotEngine {
           }
         }
 
-        const buyPrice = r2(Number(prop.proposal.ask_price || stake));
+        const preTradeBalance = this.balance;
+        const buyPrice = r2(Math.min(remainingRisk, Number(prop.proposal.ask_price || stake)));
         const buy = await this.sendRpc({ buy: prop.proposal.id, price: buyPrice });
         if (!buy?.buy?.contract_id) throw new Error('Main order buy failed');
         stake = r2(Number(buy.buy.buy_price || buyPrice));
@@ -1477,14 +1504,33 @@ class CloudBotEngine {
           activeWs.on('message', handler);
           activeWs.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, subscribe: 1 }));
         });
-        profit = r2(Number(settled.profit));
+        const settledBuy = Number(settled.buy_price);
+        if (Number.isFinite(settledBuy) && settledBuy > 0) {
+          stake = r2(settledBuy);
+        }
+        const rawProfit = Number(settled.profit);
+        const rawSell = Number(settled.sell_price);
+        profit = Number.isFinite(rawProfit)
+          ? r2(rawProfit)
+          : Number.isFinite(rawSell)
+          ? r2(rawSell - stake)
+          : 0;
+        const balSnap = await this.sendRpc({ balance: 1 }).catch(() => null);
+        const snapBal = Number(balSnap?.balance?.balance);
+        if (Number.isFinite(snapBal)) {
+          this.balance = r2(snapBal);
+        } else {
+          this.balance = r2(preTradeBalance + profit);
+        }
       }
 
       if (!this.running) return;
 
       const stepUsed = this.step;
       this.pnl = r2(this.pnl + profit);
-      this.balance = r2(this.balance + profit);
+      if (this.config.mode === 'paper') {
+        this.balance = r2(this.balance + profit);
+      }
 
       const nowTs = Date.now();
       this.ledger = [
@@ -1760,7 +1806,7 @@ class CloudBotEngine {
     const horizonTicks = Math.min(150, Math.max(30, Math.round(durMin * 30)));
     let ow = 0;
     let on = 0;
-    const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+    const pStart = Math.max(0, m - Math.max(105, horizonTicks + 45));
     for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
       on++;
       let touched = false;
@@ -1812,9 +1858,9 @@ class CloudBotEngine {
       if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_span', summary: `Waiting wider breakout expansion (${metrics})` };
     }
-    if (owr < (peekOnly ? 0.90 : 0.95)) {
+    if (owr < (peekOnly ? 0.89 : 0.93)) {
       if (!peekOnly) this.outsideTrendStreak = 0;
-      return { ok: false, tag: 'out_hit', summary: `Waiting >=95% outside touch rate (${metrics})` };
+      return { ok: false, tag: 'out_hit', summary: `Waiting >=93% outside touch rate (${metrics})` };
     }
 
     if (peekOnly) {
@@ -2179,6 +2225,7 @@ class CloudBotEngine {
           `Recovery #${roundNum} [S${stepUsed} · Pool $${this.lossPool.toFixed(2)}] ${activeRegime.summary} -> R_25 ${selectedContract} $${quotedAsk.toFixed(2)} (+$${expectedNet.toFixed(2)} / +${pctStr}% · ${lowStr}/${highStr} · ${durMin}m)`
         );
 
+        const preTradeBalance = this.balance;
         const buyRes = await this.sendRpc({ buy: prop.proposal.id, price: quotedAsk });
         if (!buyRes?.buy?.contract_id) {
           throw new Error(`${selectedContract} buy failed`);
@@ -2220,7 +2267,24 @@ class CloudBotEngine {
 
         const timeoutMs = Math.max(60000, durMin * 60 * 1000 + 45000);
         const settled = await this.waitContractSettlement(buyRes.buy.contract_id, timeoutMs);
-        profit = r2(Number(settled.profit));
+        const settledBuy = Number(settled.buy_price);
+        if (Number.isFinite(settledBuy) && settledBuy > 0) {
+          usedStake = r2(settledBuy);
+        }
+        const rawProfit = Number(settled.profit);
+        const rawSell = Number(settled.sell_price);
+        profit = Number.isFinite(rawProfit)
+          ? r2(rawProfit)
+          : Number.isFinite(rawSell)
+          ? r2(rawSell - usedStake)
+          : 0;
+        const balSnap = await this.sendRpc({ balance: 1 }).catch(() => null);
+        const snapBal = Number(balSnap?.balance?.balance);
+        if (Number.isFinite(snapBal)) {
+          this.balance = r2(snapBal);
+        } else {
+          this.balance = r2(preTradeBalance + profit);
+        }
       }
 
       this.activeRecoveryTrade = null;
@@ -2228,7 +2292,9 @@ class CloudBotEngine {
 
       this.recoveryRoundCount = roundNum;
       this.pnl = r2(this.pnl + profit);
-      this.balance = r2(this.balance + profit);
+      if (this.config.mode === 'paper') {
+        this.balance = r2(this.balance + profit);
+      }
 
       const recNowTs = Date.now();
       this.ledger = [
@@ -2361,6 +2427,14 @@ class CloudBotEngine {
       ) {
         this.scheduleReconnect('Stale socket detected — reconnecting...');
         return;
+      }
+      if (
+        this.buffers['R_25'].prices.length < 180 &&
+        !this.r25HistorySynced &&
+        !this.r25SeedPending &&
+        now - this.lastR25SeedAttempt >= 4000
+      ) {
+        void this.ensureR25HistorySeed(true);
       }
       const rows = this.evaluateAll();
       const transportReady =

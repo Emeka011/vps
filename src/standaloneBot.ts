@@ -202,7 +202,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
             </div>
           </div>
-          <div style="font-size:11px;color:var(--muted);line-height:1.4;">Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR10 &ge; 1.05 &amp; 95% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.</div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.4;">Waits for aligned upward/downward R_25 breakout (ER15 &ge; 0.22, VR10 &ge; 1.05 &amp; 93% touch rate) and places one full recovery stake (~9.4% yield) with no splitting.</div>
         </div>
         <div id="recRiskNote" style="margin-top:8px;font-size:11px;line-height:1.4;padding:7px 9px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--muted);"></div>
       </div>
@@ -215,7 +215,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
     <section style="display:flex;flex-direction:column;gap:16px;">
       <div class="kpis">
         <div class="kpi"><div class="k-label">Session P/L</div><div class="k-val mono" id="kPnl">$0.00</div></div>
-        <div class="kpi"><div class="k-label">Balance</div><div class="k-val mono" id="kBal">$1000.00</div></div>
+        <div class="kpi"><div class="k-label">Balance</div><div class="k-val mono" id="kBal">$1000.00</div><div class="mono" id="kBalNote" style="font-size:11px;color:var(--muted);margin-top:2px;display:none;"></div></div>
         <div class="kpi"><div class="k-label">TP / SL</div><div class="k-val mono" id="kTargets">+$10 / -$15</div></div>
         <div class="kpi"><div class="k-label">Recovery Pool</div><div class="k-val mono" id="kStep">Base ($1.00)</div></div>
       </div>
@@ -311,13 +311,19 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let calmStreak = 0;
       let outsideTrendStreak = 0;
       let r25HistorySynced = false;
+      let r25SeedPending = false;
+      let lastR25SeedAttempt = 0;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
         step: 0, recRounds: 0, cooldownUntil: 0, busy: false, lastMsg: 0, lastPing: 0, avoidSymbol: null
       };
 
       const el = (id) => document.getElementById(id);
-      const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+      const r2 = (n) => {
+        if (!Number.isFinite(n)) return 0;
+        const v = Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100;
+        return v === 0 ? 0 : v;
+      };
       const cleanAscii = (s) => String(s || '').replace(/[^\\x21-\\x7E]/g, '').trim();
 
       function applyTheme() {
@@ -680,6 +686,16 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         pnlEl.textContent = (state.pnl >= 0 ? '+$' : '-$') + Math.abs(state.pnl).toFixed(2);
         pnlEl.className = 'k-val mono ' + (state.pnl > 0 ? 'green' : state.pnl < 0 ? 'red' : '');
         el('kBal').textContent = '$' + state.balance.toFixed(2);
+        const balNoteEl = el('kBalNote');
+        if (balNoteEl) {
+          if (activeRecoveryTrade && mode === 'live') {
+            balNoteEl.style.display = 'block';
+            balNoteEl.textContent = 'In trade: $' + activeRecoveryTrade.stake.toFixed(2);
+          } else {
+            balNoteEl.style.display = 'none';
+            balNoteEl.textContent = '';
+          }
+        }
         const tp = Math.max(0.5, parseFloat(el('tp').value) || 10);
         const sl = Math.max(0.35, parseFloat(el('sl').value) || 15);
         el('kTargets').textContent = '+$' + (tp % 1 === 0 ? tp.toFixed(0) : tp.toFixed(2)) + ' / -$' + (sl % 1 === 0 ? sl.toFixed(0) : sl.toFixed(2));
@@ -692,13 +708,21 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const noteEl = el('recRiskNote');
         if (noteEl) {
           const isOut = recoveryStrategy === 'goes_outside';
-          const estYield = isOut ? 0.094 : 0.186;
+          const outBars = parseOutsideBarriers();
+          const outMinBar = Math.min(outBars.hiMag, outBars.loMag);
+          const outDur = Math.max(2, Math.round(parseFloat(el('recOutDuration').value) || 2));
+          const estYield = isOut
+            ? (outDur === 2 ? (outMinBar >= 1.1 ? 0.25 : outMinBar >= 1.0 ? 0.165 : 0.094) : 0.094)
+            : 0.186;
           const estStake = Math.ceil(Number(((baseStake / estYield) * 100).toFixed(6))) / 100;
           const minSl = r2(baseStake + estStake);
           if (sl < minSl) {
             noteEl.style.borderColor = 'var(--amber)';
             noteEl.style.color = 'var(--amber)';
-            noteEl.textContent = 'SL Warning: 1-shot recovery of a $' + baseStake.toFixed(2) + ' loss needs ~$' + estStake.toFixed(2) + ' stake (Min SL $' + minSl.toFixed(2) + '). Your SL ($' + sl.toFixed(2) + ') would leave unrecovered pool.';
+            const extraHint = isOut && outMinBar < 1.0
+              ? ' Raise SL to $' + Math.ceil(minSl).toFixed(2) + '+, widen barriers to ±1.000 (~$' + (Math.ceil(Number(((baseStake / 0.165) * 100).toFixed(6))) / 100).toFixed(2) + '), or use Ends Between.'
+              : ' Raise SL to $' + Math.ceil(minSl).toFixed(2) + '+ so stake is not capped.';
+            noteEl.textContent = 'SL Warning: 1-shot recovery of a $' + baseStake.toFixed(2) + ' loss needs ~$' + estStake.toFixed(2) + ' stake (Min SL $' + minSl.toFixed(2) + '). Your SL ($' + sl.toFixed(2) + ') caps stake & leaves unrecovered pool.' + extraHint;
           } else {
             noteEl.style.borderColor = 'var(--border)';
             noteEl.style.color = 'var(--muted)';
@@ -710,6 +734,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       el('tp').addEventListener('input', renderKpis);
       el('sl').addEventListener('input', renderKpis);
       el('stake').addEventListener('input', renderKpis);
+      el('recOutHighBarrier').addEventListener('input', renderKpis);
+      el('recOutLowBarrier').addEventListener('input', renderKpis);
+      el('recOutDuration').addEventListener('input', renderKpis);
 
       function addLedger(row) {
         const body = el('ledgerBody');
@@ -755,7 +782,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             if (d.tick) pushTick(d.tick.symbol || d.tick.underlying_symbol, Number(d.tick.quote));
             if (d.balance && d.balance.balance !== undefined) {
               const balVal = Number(d.balance.balance);
-              if (Number.isFinite(balVal)) { state.balance = balVal; renderKpis(); }
+              if (Number.isFinite(balVal)) { state.balance = r2(balVal); renderKpis(); }
             }
           };
           s.onclose = () => {
@@ -875,7 +902,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               throw new Error('Proposal missing positive return');
             }
 
-            const buyPrice = r2(Number(prop.proposal.ask_price || stake));
+            const preTradeBalance = state.balance;
+            const buyPrice = r2(Math.min(remainingRisk, Number(prop.proposal.ask_price || stake)));
             const buy = await sendRpc({ buy: prop.proposal.id, price: buyPrice });
             if (!buy || !buy.buy || !buy.buy.contract_id) throw new Error('Main order buy failed');
             stake = r2(Number(buy.buy.buy_price || buyPrice));
@@ -911,14 +939,27 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               ws.addEventListener('message', handler);
               ws.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, subscribe: 1 }));
             });
-            profit = r2(Number(settled.profit));
+            const settledBuy = Number(settled.buy_price);
+            if (Number.isFinite(settledBuy) && settledBuy > 0) {
+              stake = r2(settledBuy);
+            }
+            const rawProfit = Number(settled.profit);
+            const rawSell = Number(settled.sell_price);
+            profit = Number.isFinite(rawProfit)
+              ? r2(rawProfit)
+              : (Number.isFinite(rawSell) ? r2(rawSell - stake) : 0);
+            const balSnap = await sendRpc({ balance: 1 }).catch(() => null);
+            const snapBal = Number(balSnap && balSnap.balance && balSnap.balance.balance);
+            state.balance = Number.isFinite(snapBal) ? r2(snapBal) : r2(preTradeBalance + profit);
           }
 
           if (!running) return;
 
           const stepUsed = state.step;
           state.pnl = r2(state.pnl + profit);
-          state.balance = r2(state.balance + profit);
+          if (mode === 'paper') {
+            state.balance = r2(state.balance + profit);
+          }
 
           addLedger({ label: candidate.def.label, target: candidate.target, stake, profit, step: stepUsed });
 
@@ -1156,7 +1197,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         const horizonTicks = Math.min(150, Math.max(30, Math.round((durMin || 2) * 30)));
         let ow = 0;
         let on = 0;
-        const pStart = Math.max(0, m - Math.max(150, horizonTicks + 60));
+        const pStart = Math.max(0, m - Math.max(105, horizonTicks + 45));
         for (let k = pStart; k <= m - 1 - horizonTicks; k++) {
           on++;
           let touched = false;
@@ -1208,9 +1249,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           if (!peekOnly) outsideTrendStreak = 0;
           return { ok: false, tag: 'out_span', summary: 'Waiting wider breakout expansion (' + metrics + ')' };
         }
-        if (owr < (peekOnly ? 0.90 : 0.95)) {
+        if (owr < (peekOnly ? 0.89 : 0.93)) {
           if (!peekOnly) outsideTrendStreak = 0;
-          return { ok: false, tag: 'out_hit', summary: 'Waiting >=95% outside touch rate (' + metrics + ')' };
+          return { ok: false, tag: 'out_hit', summary: 'Waiting >=93% outside touch rate (' + metrics + ')' };
         }
 
         if (peekOnly) {
@@ -1498,6 +1539,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const pctStr = quotedAsk > 0 ? ((expectedNet / quotedAsk) * 100).toFixed(1) : '0.0';
             log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + quotedAsk.toFixed(2) + ' (+$' + expectedNet.toFixed(2) + ' / +' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
 
+            const preTradeBalance = state.balance;
             const buyRes = await sendRpc({ buy: prop.proposal.id, price: quotedAsk });
             if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error(selectedContract + ' buy failed');
             usedStake = r2(Number(buyRes.buy.buy_price || quotedAsk));
@@ -1522,7 +1564,18 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
             const timeoutMs = Math.max(60000, durMin * 60 * 1000 + 45000);
             const settled = await waitContractSettlement(buyRes.buy.contract_id, timeoutMs);
-            profit = r2(Number(settled.profit));
+            const settledBuy = Number(settled.buy_price);
+            if (Number.isFinite(settledBuy) && settledBuy > 0) {
+              usedStake = r2(settledBuy);
+            }
+            const rawProfit = Number(settled.profit);
+            const rawSell = Number(settled.sell_price);
+            profit = Number.isFinite(rawProfit)
+              ? r2(rawProfit)
+              : (Number.isFinite(rawSell) ? r2(rawSell - usedStake) : 0);
+            const balSnap = await sendRpc({ balance: 1 }).catch(() => null);
+            const snapBal = Number(balSnap && balSnap.balance && balSnap.balance.balance);
+            state.balance = Number.isFinite(snapBal) ? r2(snapBal) : r2(preTradeBalance + profit);
           }
 
           activeRecoveryTrade = null;
@@ -1530,7 +1583,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
           state.recRounds = roundNum;
           state.pnl = r2(state.pnl + profit);
-          state.balance = r2(state.balance + profit);
+          if (mode === 'paper') {
+            state.balance = r2(state.balance + profit);
+          }
 
           addLedger({ label: 'Vol 25', target: contractLabel + ' (' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)', stake: usedStake, profit: profit, step: stepUsed });
 
@@ -1610,6 +1665,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         if (!running || connecting) return;
         connecting = true;
         r25HistorySynced = false;
+        r25SeedPending = false;
+        lastR25SeedAttempt = 0;
         calmStreak = 0;
         outsideTrendStreak = 0;
         clearTransport();
@@ -1639,18 +1696,25 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               if (!wsUrl) throw new Error('PAT OTP response missing WebSocket URL.');
               await openWs(wsUrl);
               const bal = await sendRpc({ balance: 1 });
-              if (bal.balance) { state.balance = bal.balance.balance; state.currency = bal.balance.currency || 'USD'; }
+              if (bal.balance) {
+                const bVal = Number(bal.balance.balance);
+                if (Number.isFinite(bVal)) state.balance = r2(bVal);
+                state.currency = bal.balance.currency || 'USD';
+              }
               sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
             } else {
               isPat = false;
               await openWs('wss://ws.derivws.com/websockets/v3?app_id=' + encodeURIComponent(appId));
               const auth = await sendRpc({ authorize: tok });
-              state.balance = auth.authorize.balance; state.currency = auth.authorize.currency || 'USD';
+              const authBal = Number(auth && auth.authorize && auth.authorize.balance);
+              if (Number.isFinite(authBal)) state.balance = r2(authBal);
+              state.currency = (auth && auth.authorize && auth.authorize.currency) || 'USD';
+              sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
             }
             if (!running || !ws) return;
             MARKETS.forEach((m) => ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
             try { ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' })); } catch {}
-            void ensureR25HistorySeed();
+            void ensureR25HistorySeed(true);
             el('connText').textContent = 'Live · ' + envTag;
             log(envTag + ' session connected. Streaming Volatility Indices...');
             renderKpis();
@@ -1660,6 +1724,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               if (!running || !ws) return;
               MARKETS.forEach((m) => ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 })));
               try { ws.send(JSON.stringify({ ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' })); } catch {}
+              void ensureR25HistorySeed(true);
               el('connText').textContent = 'Paper · Live Deriv Ticks';
               log('Paper Dry-Run connected to Deriv public ticks.');
             } catch {
@@ -1691,30 +1756,49 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         connecting = false;
       }
 
-      async function ensureR25HistorySeed() {
-        await new Promise((r) => setTimeout(r, 1500));
-        if (!running || r25HistorySynced) return;
+      async function ensureR25HistorySeed(immediate) {
+        if (r25SeedPending) return;
+        if (!immediate) {
+          await new Promise((r) => setTimeout(r, 800));
+        }
+        if (!running || r25HistorySynced || buffers['R_25'].prices.length >= 180) return;
+        r25SeedPending = true;
+        lastR25SeedAttempt = Date.now();
         try {
           await new Promise((resolve) => {
+            let done = false;
             const pub = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
-            const t = setTimeout(() => { try { pub.close(); } catch {} resolve(); }, 5000);
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(t);
+              try { pub.close(); } catch {}
+              resolve();
+            };
+            const t = setTimeout(finish, 7500);
             pub.onopen = () => {
               pub.send(JSON.stringify({ req_id: 1, ticks_history: 'R_25', count: 360, end: 'latest', style: 'ticks' }));
             };
             pub.onmessage = (ev) => {
               try {
                 const d = JSON.parse(ev.data);
-                if (d.history && Array.isArray(d.history.prices) && !r25HistorySynced) {
-                  seedHistory('R_25', d.history.prices.map(Number));
+                if (d.history && Array.isArray(d.history.prices) && d.history.prices.length > 0) {
+                  if (!r25HistorySynced && buffers['R_25'].prices.length < 360) {
+                    seedHistory('R_25', d.history.prices.map(Number));
+                  }
+                  finish();
+                  return;
                 }
+                if (d.error) finish();
               } catch {}
-              clearTimeout(t);
-              try { pub.close(); } catch {}
-              resolve();
             };
-            pub.onerror = () => { clearTimeout(t); resolve(); };
+            pub.onerror = finish;
+            pub.onclose = finish;
           });
         } catch {}
+        finally {
+          r25SeedPending = false;
+        }
       }
 
       async function startSession() {
@@ -1758,6 +1842,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           if (mode === 'live' && ws && ws.readyState === 1 && state.lastMsg > 0 && now - state.lastMsg > 45000) {
             scheduleReconnect('Stale socket detected — reconnecting...');
             return;
+          }
+          if (buffers['R_25'].prices.length < 180 && !r25HistorySynced && !r25SeedPending && now - lastR25SeedAttempt >= 4000) {
+            void ensureR25HistorySeed(true);
           }
           const rows = evaluateAll();
           const transportReady = mode === 'paper' || (ws && ws.readyState === 1);
