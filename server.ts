@@ -1826,14 +1826,19 @@ class CloudBotEngine {
     const vr10 = vr(10, 120);
     const er15 = er(15);
     const sp60 = span(60);
+    const d4 = p[m - 1] - p[m - 5];
     const d10 = p[m - 1] - p[m - 11];
     const d30 = p[m - 1] - p[m - 31];
     const dirAligned = (d10 > 0 && d30 > 0) || (d10 < 0 && d30 < 0);
+    const d4Aligned = (d4 > 0 && d30 > 0) || (d4 < 0 && d30 < 0);
+    const sl10 = p.slice(-10);
+    const pullback = d30 > 0 ? Math.max(...sl10) - p[m - 1] : p[m - 1] - Math.min(...sl10);
     const dirLabel = d10 > 0 ? 'UP' : d10 < 0 ? 'DOWN' : 'FLAT';
 
     const metrics = `${dirLabel} · VR10 ${vr10.toFixed(2)} · ER15 ${er15.toFixed(2)} · RMS10 ${rms10.toFixed(3)} · Touch ${Math.round(owr * 100)}%`;
 
     const tol = peekOnly ? 0.90 : 1;
+    const maxPullback = maxB * (peekOnly ? 0.34 : 0.28);
     const smoothTrendOk =
       er15 >= 0.40 * tol && rms10 >= maxB * 0.138 * tol && rms20 >= maxB * 0.160 * tol;
     const sharpBreakoutOk =
@@ -1842,6 +1847,10 @@ class CloudBotEngine {
     if (!dirAligned) {
       if (!peekOnly) this.outsideTrendStreak = 0;
       return { ok: false, tag: 'out_dir', summary: `Waiting aligned up/down trend (${metrics})` };
+    }
+    if (!d4Aligned || pullback > maxPullback) {
+      if (!peekOnly) this.outsideTrendStreak = 0;
+      return { ok: false, tag: 'out_pb', summary: `Blocked exhaustion pullback (${pullback.toFixed(3)} · ${metrics})` };
     }
     if (!smoothTrendOk && !sharpBreakoutOk) {
       if (!peekOnly) this.outsideTrendStreak = 0;
