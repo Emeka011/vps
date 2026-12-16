@@ -3,7 +3,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SteadyEdge — Differs/Accu + Vol 25 Dual-Regime Recovery (Standalone)</title>
+  <title>SteadyEdge — Differs/Accu + Vol 25 Recovery (Standalone)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
@@ -150,67 +150,65 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           <input id="sl" type="number" step="0.5" min="0.35" value="15" />
         </div>
         <div class="field">
-          <label for="tpCooldown">Wait After TP (min)</label>
-          <input id="tpCooldown" type="number" step="1" min="0" max="1440" value="38" />
-        </div>
-      </div>
-
-      <div class="divider">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
-          <span style="font-size:12px;font-weight:600;">Recovery · Vol 25 Ends Between (EXPIRYRANGE)</span>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <label for="recDuration" style="font-size:11px;color:var(--muted);">Dur (min)</label>
-            <input id="recDuration" type="number" step="1" min="2" max="60" value="2" style="width:54px;background:var(--bg);color:var(--text);border:1px solid var(--input-border);border-radius:8px;padding:4px 6px;font-size:12px;text-align:right;font-family:'JetBrains Mono',monospace;" />
-          </div>
-        </div>
-        <div style="font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.4;">9-layer quiet-range filter on 12m R_25 history (mean reversion, flat slopes, tight box, 2/2 tick lock) before entering Ends Between (~18% yield).</div>
-        <div class="row2">
-          <div class="field" style="margin-bottom:0;">
-            <label for="recHighBarrier">High (+)</label>
-            <input id="recHighBarrier" class="mono" type="text" value="+2.000" />
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label for="recLowBarrier">Low (-)</label>
-            <input id="recLowBarrier" class="mono" type="text" value="-2.000" />
+          <label for="tpWaitMin">Wait After TP (min / sec)</label>
+          <div class="row2" style="gap:6px;">
+            <input id="tpWaitMin" class="mono" type="number" step="1" min="0" max="1440" value="38" placeholder="Min" title="Minutes to wait after Take Profit (0 min + 0 sec = stop)" />
+            <input id="tpWaitSec" class="mono" type="number" step="1" min="0" max="59" value="0" placeholder="Sec" title="Seconds (0-59) to wait after Take Profit" />
           </div>
         </div>
       </div>
 
       <div class="divider">
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;cursor:pointer;">
-          <span style="font-size:12px;font-weight:600;">Backup Trending · Vol 25 Goes Outside</span>
-          <input id="recOutEnabled" type="checkbox" checked style="width:16px;height:16px;accent-color:var(--accent);cursor:pointer;" />
-        </label>
-        <div class="row3" style="margin-bottom:8px;">
-          <div class="field" style="margin-bottom:0;">
-            <label for="recOutDelaySec">Fallback (s)</label>
-            <input id="recOutDelaySec" class="mono" type="number" step="5" min="0" max="600" value="15" />
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label for="recOutSplits">Split Trades</label>
-            <input id="recOutSplits" class="mono" type="number" step="1" min="1" max="5" value="2" />
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label for="recOutDuration">Dur (min)</label>
-            <input id="recOutDuration" class="mono" type="number" step="1" min="2" max="60" value="2" />
-          </div>
+        <div class="field" style="margin-bottom:6px;">
+          <label>Recovery Strategy (Vol 25 · 1-Shot Full Recovery)</label>
         </div>
-        <div class="row2">
-          <div class="field" style="margin-bottom:0;">
-            <label for="recOutHighBarrier">High (+)</label>
-            <input id="recOutHighBarrier" class="mono" type="text" value="+0.900" />
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label for="recOutLowBarrier">Low (-)</label>
-            <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
-          </div>
+        <div class="seg">
+          <button id="recEndsBetween" class="active-primary" type="button">Ends Between</button>
+          <button id="recGoesOutside" type="button">Goes Outside</button>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.4;">If Ends Between waits &ge; 15s in a trend, trades R_25 Goes Outside (~8% yield) across split trades when breakout velocity &amp; touch rate lock.</div>
+
+        <div id="recEndsBetweenBox">
+          <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Vol 25 Ends Between (EXPIRYRANGE)</div>
+          <div class="row3" style="margin-bottom:6px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="recDuration">Dur (min)</label>
+              <input id="recDuration" class="mono" type="number" step="1" min="2" max="60" value="2" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="recHighBarrier">High (+)</label>
+              <input id="recHighBarrier" class="mono" type="text" value="+2.000" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="recLowBarrier">Low (-)</label>
+              <input id="recLowBarrier" class="mono" type="text" value="-2.000" />
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.4;">9-layer quiet-range filter blocks trends &amp; spikes and scales one full stake (~18% yield) to clear the loss pool.</div>
+        </div>
+
+        <div id="recGoesOutsideBox" style="display:none;">
+          <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Vol 25 Goes Outside (UPORDOWN)</div>
+          <div class="row3" style="margin-bottom:6px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="recOutDuration">Dur (min)</label>
+              <input id="recOutDuration" class="mono" type="number" step="1" min="2" max="60" value="2" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="recOutHighBarrier">High (+)</label>
+              <input id="recOutHighBarrier" class="mono" type="text" value="+0.900" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="recOutLowBarrier">Low (-)</label>
+              <input id="recOutLowBarrier" class="mono" type="text" value="-0.900" />
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--muted);line-height:1.4;">Waits for upward/downward R_25 trend breakout (VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~8% yield) with no splitting.</div>
+        </div>
       </div>
 
       <button id="startBtn" class="btn" type="button">Start Engine</button>
       <button id="resetBtn" class="btn-ghost" type="button">Reset Session</button>
-      <div class="status-line" id="reasonText">Main: Differs + Accu · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)</div>
+      <div class="status-line" id="reasonText">Main: Differs + Accu · Loss Recovery: Vol 25 Ends Between (1-shot calm)</div>
     </section>
 
     <section style="display:flex;flex-direction:column;gap:16px;">
@@ -223,7 +221,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
 
       <div class="panel" id="recPanel" style="display:none;border-color:var(--amber);">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-          <h3 style="font-size:15px;" id="recTitle">Vol 25 Dual-Regime Recovery (R_25)</h3>
+          <h3 style="font-size:15px;" id="recTitle">Vol 25 Ends Between Recovery (R_25)</h3>
           <span class="mono amber" style="font-size:12px;font-weight:600;" id="recWaitText">Active</span>
         </div>
         <table>
@@ -284,6 +282,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let accountEnv = 'demo';
       let authMethod = 'pat';
       let mainStrategy = 'differ_accu';
+      let recoveryStrategy = 'ends_between';
       let theme = (function () {
         try { return localStorage.getItem('steadyedge_theme') === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
       })();
@@ -310,8 +309,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       let lastAssessedOutSeq = -1;
       let calmStreak = 0;
       let outsideTrendStreak = 0;
-      let recoveryWaitStartedAt = 0;
-      let outsideSplitRemaining = 2;
       let r25HistorySynced = false;
       let state = {
         balance: 1000, currency: 'USD', pnl: 0, lossPool: 0,
@@ -372,15 +369,20 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         return Number.isFinite(d) && d >= 2 ? Math.min(60, d) : 2;
       }
 
-      function getRecOutDelaySec() {
-        const raw = String(el('recOutDelaySec').value || '').trim();
-        const d = raw === '' ? 15 : Number(raw);
-        return Number.isFinite(d) ? Math.max(0, Math.min(600, Math.round(d))) : 15;
+      function getTpCooldownSeconds() {
+        const mins = Math.max(0, Math.min(1440, Math.round(Number(el('tpWaitMin').value) || 0)));
+        const secs = Math.max(0, Math.min(59, Math.round(Number(el('tpWaitSec').value) || 0)));
+        return Math.min(86400, mins * 60 + secs);
       }
 
-      function getRecOutSplits() {
-        const d = parseInt(el('recOutSplits').value, 10);
-        return Number.isFinite(d) && d >= 1 ? Math.min(5, d) : 2;
+      function formatWaitDuration(totalSec) {
+        const s = Math.max(0, Math.round(totalSec));
+        if (s === 0) return '0s';
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        if (m === 0) return rem + 's';
+        if (rem === 0) return m + 'm';
+        return m + 'm ' + rem + 's';
       }
 
       function log(msg) {
@@ -403,6 +405,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         el('liveFields').style.display = mode === 'live' ? 'block' : 'none';
         el('stratHybrid').classList.toggle('active-primary', mainStrategy === 'differ_accu');
         el('stratDiffer').classList.toggle('active-primary', mainStrategy === 'differ_only');
+        el('recEndsBetween').classList.toggle('active-primary', recoveryStrategy === 'ends_between');
+        el('recGoesOutside').classList.toggle('active-primary', recoveryStrategy === 'goes_outside');
+        el('recEndsBetweenBox').style.display = recoveryStrategy === 'ends_between' ? 'block' : 'none';
+        el('recGoesOutsideBox').style.display = recoveryStrategy === 'goes_outside' ? 'block' : 'none';
         el('envDemo').classList.toggle('active-primary', accountEnv === 'demo');
         el('envReal').classList.toggle('active-primary', accountEnv === 'real');
         el('authPat').classList.toggle('active', authMethod === 'pat');
@@ -416,13 +422,16 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           : 'Live Signal Matrix (Differs + Accumulator)';
         el('reasonText').textContent =
           'Main: ' + (mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator') +
-          ' · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)';
+          ' · Loss Recovery: ' + (recoveryStrategy === 'goes_outside' ? 'Vol 25 Goes Outside (1-shot trend)' : 'Vol 25 Ends Between (1-shot calm)');
+        renderRecoveryMonitor();
       }
 
       el('modePaper').onclick = () => { if (!running) { mode = 'paper'; syncUiControls(); } };
       el('modeLive').onclick = () => { if (!running) { mode = 'live'; syncUiControls(); } };
       el('stratHybrid').onclick = () => { mainStrategy = 'differ_accu'; syncUiControls(); };
       el('stratDiffer').onclick = () => { mainStrategy = 'differ_only'; syncUiControls(); };
+      el('recEndsBetween').onclick = () => { recoveryStrategy = 'ends_between'; lastGateLogTag = ''; syncUiControls(); };
+      el('recGoesOutside').onclick = () => { recoveryStrategy = 'goes_outside'; lastGateLogTag = ''; syncUiControls(); };
       el('envDemo').onclick = () => { if (!running) { accountEnv = 'demo'; syncUiControls(); } };
       el('envReal').onclick = () => { if (!running) { accountEnv = 'real'; syncUiControls(); } };
       el('authPat').onclick = () => {
@@ -605,21 +614,27 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         panel.style.display = 'block';
         const titleEl = el('recTitle');
         if (!activeRecoveryTrade) {
-          if (titleEl) titleEl.textContent = 'Vol 25 Dual-Regime Recovery (R_25)';
+          if (titleEl) {
+            titleEl.textContent = recoveryStrategy === 'goes_outside'
+              ? 'Vol 25 Goes Outside Recovery (R_25)'
+              : 'Vol 25 Ends Between Recovery (R_25)';
+          }
           el('recWaitText').textContent = 'Target: $' + state.lossPool.toFixed(2);
-          const msg = recoveryGateText || ('Scanning R_25 calm/trending regime to recover $' + state.lossPool.toFixed(2) + ' loss...');
+          const defaultMsg = recoveryStrategy === 'goes_outside'
+            ? ('Scanning R_25 upward/downward trend to recover $' + state.lossPool.toFixed(2) + ' loss...')
+            : ('Scanning R_25 quiet range to recover $' + state.lossPool.toFixed(2) + ' loss...');
+          const msg = recoveryGateText || defaultMsg;
           el('recBody').innerHTML = '<tr><td colspan="5" style="color:var(--muted);">' + msg + '</td></tr>';
           return;
         }
         const isOut = activeRecoveryTrade.contractType === 'UPORDOWN';
-        const splitPart = activeRecoveryTrade.splitInfo ? (' · ' + activeRecoveryTrade.splitInfo) : '';
         if (titleEl) {
           titleEl.textContent = isOut
-            ? 'Vol 25 Goes Outside Recovery (R_25' + splitPart + ')'
+            ? 'Vol 25 Goes Outside Recovery (R_25)'
             : 'Vol 25 Ends Between Recovery (R_25)';
         }
         const contractText = isOut
-          ? 'Goes Outside (UPORDOWN' + splitPart + ')'
+          ? 'Goes Outside (UPORDOWN)'
           : 'Ends Between (EXPIRYRANGE)';
         const remSec = Math.max(0, Math.ceil((activeRecoveryTrade.endTime - Date.now()) / 1000));
         const remTxt = Math.floor(remSec / 60) + 'm ' + String(remSec % 60).padStart(2, '0') + 's left';
@@ -882,19 +897,14 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             state.lossPool = Math.max(0, r2(state.lossPool - profit));
             if (state.lossPool === 0) {
               state.step = 0;
-              recoveryWaitStartedAt = 0;
-              outsideSplitRemaining = getRecOutSplits();
             }
             state.avoidSymbol = null;
             state.cooldownUntil = Date.now() + 3000;
             log('WIN ' + candidate.def.label + ' (' + candidate.target + ') +$' + profit.toFixed(2));
           } else {
             state.avoidSymbol = candidate.def.symbol;
-            const wasZero = state.lossPool === 0;
             state.lossPool = r2(state.lossPool + Math.abs(profit));
             state.step = Math.max(1, state.step + 1);
-            if (wasZero || !recoveryWaitStartedAt) recoveryWaitStartedAt = Date.now();
-            outsideSplitRemaining = getRecOutSplits();
             calmStreak = 0;
             outsideTrendStreak = 0;
             state.cooldownUntil = Date.now() + 3000;
@@ -903,10 +913,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           renderKpis();
 
           if (state.pnl >= tp) {
-            const waitMins = Math.max(0, Math.min(1440, Math.round(Number(el('tpCooldown').value) || 0)));
-            if (waitMins > 0) {
-              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + waitMins + ' min before next round.');
-              stopSession(waitMins);
+            const waitSecs = getTpCooldownSeconds();
+            if (waitSecs > 0) {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + formatWaitDuration(waitSecs) + ' before next round.');
+              stopSession(waitSecs);
             } else {
               log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Engine stopped.');
               stopSession(0);
@@ -1270,42 +1280,21 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           return;
         }
 
-        if (!recoveryWaitStartedAt) recoveryWaitStartedAt = Date.now();
-
         const durBetweenMin = getRecDurationMin();
         const barBetween = parseBarriers();
         const minBetween = Math.min(barBetween.hiMag, barBetween.loMag);
 
-        const outEnabled = Boolean(el('recOutEnabled') && el('recOutEnabled').checked);
-        const outDelayMs = getRecOutDelaySec() * 1000;
         const durOutMin = getRecOutDurationMin();
         const barOut = parseOutsideBarriers();
-        const splitsTotal = getRecOutSplits();
 
-        const quietRegime = assessR25RecoveryRegime(minBetween, durBetweenMin);
-        let selectedContract = quietRegime.ok ? 'EXPIRYRANGE' : null;
-        let activeRegime = quietRegime;
+        const isOutside = recoveryStrategy === 'goes_outside';
+        const selectedContract = isOutside ? 'UPORDOWN' : 'EXPIRYRANGE';
+        const activeRegime = isOutside
+          ? assessR25TrendOutsideRegime(barOut.hiMag, barOut.loMag, durOutMin)
+          : assessR25RecoveryRegime(minBetween, durBetweenMin);
+        recoveryGateText = activeRegime.summary;
 
-        if (!selectedContract && outEnabled) {
-          const waitedMs = Date.now() - recoveryWaitStartedAt;
-          const trendRegime = assessR25TrendOutsideRegime(barOut.hiMag, barOut.loMag, durOutMin);
-          if (waitedMs >= outDelayMs) {
-            if (trendRegime.ok) {
-              selectedContract = 'UPORDOWN';
-              activeRegime = trendRegime;
-            } else {
-              const sLeft = Math.max(1, Math.min(splitsTotal, outsideSplitRemaining || splitsTotal));
-              recoveryGateText = 'Calm: ' + quietRegime.summary + ' | Trend (' + sLeft + '/' + splitsTotal + ' split): ' + trendRegime.summary;
-            }
-          } else {
-            const remSec = Math.ceil((outDelayMs - waitedMs) / 1000);
-            recoveryGateText = quietRegime.summary + ' · Goes Outside fallback in ' + remSec + 's';
-          }
-        } else {
-          recoveryGateText = quietRegime.summary;
-        }
-
-        if (!selectedContract) {
+        if (!activeRegime.ok) {
           if (lastGateLogTag !== activeRegime.tag) {
             lastGateLogTag = activeRegime.tag;
             log(recoveryGateText);
@@ -1317,13 +1306,9 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         calmStreak = 0;
         outsideTrendStreak = 0;
 
-        const isOutside = selectedContract === 'UPORDOWN';
         const durMin = isOutside ? durOutMin : durBetweenMin;
         const bar = isOutside ? barOut : barBetween;
-        const splitLeft = isOutside ? Math.max(1, Math.min(splitsTotal, outsideSplitRemaining || splitsTotal)) : 1;
-        const splitIdx = isOutside ? Math.max(1, splitsTotal - splitLeft + 1) : 1;
-        const splitLabel = isOutside && splitsTotal > 1 ? ('Split ' + splitIdx + '/' + splitsTotal) : '';
-        const targetPoolAmount = isOutside && splitLeft > 1 ? r2(state.lossPool / splitLeft) : state.lossPool;
+        const targetPoolAmount = state.lossPool;
         const contractLabel = isOutside ? 'Goes Outside' : 'Ends Between';
         const roundNum = state.recRounds + 1;
         const stepUsed = Math.max(1, state.step);
@@ -1350,7 +1335,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
               status: 'OPEN', symbol: 'R_25', contractType: selectedContract,
-              splitInfo: splitLabel,
               spot: entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
@@ -1359,8 +1343,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               statusText: isOutside ? 'Tracking breakout trend' : 'Inside barrier zone'
             };
             renderKpis();
-            const splitTag = splitLabel ? (' (' + splitLabel + ' · Target $' + targetPoolAmount.toFixed(2) + ')') : '';
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + splitTag + '] [PAPER] ' + activeRegime.summary + ' -> R_25 ' + contractLabel + ' ($' + usedStake.toFixed(2) + ', ' + bar.lowStr + '/' + bar.highStr + ', ' + durMin + 'm)');
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] [PAPER] ' + activeRegime.summary + ' -> R_25 ' + contractLabel + ' ($' + usedStake.toFixed(2) + ', ' + bar.lowStr + '/' + bar.highStr + ', ' + durMin + 'm)');
 
             let won = false;
             if (isOutside) {
@@ -1445,8 +1428,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             }
 
             const pctStr = quotedAsk > 0 ? (((expectedPayout - quotedAsk) / quotedAsk) * 100).toFixed(1) : '0.0';
-            const splitTag = splitLabel ? (' · ' + splitLabel) : '';
-            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + splitTag + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
+            log('Recovery #' + roundNum + ' [S' + stepUsed + ' · Pool $' + state.lossPool.toFixed(2) + '] ' + activeRegime.summary + ' -> R_25 ' + selectedContract + ' $' + usedStake.toFixed(2) + ' (+' + pctStr + '% · ' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)');
 
             const buyRes = await sendRpc({ buy: prop.proposal.id, price: quotedAsk });
             if (!buyRes || !buyRes.buy || !buyRes.buy.contract_id) throw new Error(selectedContract + ' buy failed');
@@ -1462,7 +1444,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             const endTime = Date.now() + durMin * 60 * 1000;
             activeRecoveryTrade = {
               status: 'OPEN', symbol: 'R_25', contractType: selectedContract,
-              splitInfo: splitLabel,
               spot: r25.prices[r25.prices.length - 1] || entrySpot, entrySpot: entrySpot,
               highLevel: highLevel, lowLevel: lowLevel,
               highStr: bar.highStr, lowStr: bar.lowStr,
@@ -1483,8 +1464,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           state.pnl = r2(state.pnl + profit);
           state.balance = r2(state.balance + profit);
 
-          const ledgerSuffix = splitLabel ? (' · ' + splitLabel) : '';
-          addLedger({ label: 'Vol 25', target: contractLabel + ' (' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm' + ledgerSuffix + ')', stake: usedStake, profit: profit, step: stepUsed });
+          addLedger({ label: 'Vol 25', target: contractLabel + ' (' + bar.lowStr + '/' + bar.highStr + ' · ' + durMin + 'm)', stake: usedStake, profit: profit, step: stepUsed });
 
           if (profit >= 0) {
             state.lossPool = Math.max(0, r2(state.lossPool - profit));
@@ -1492,15 +1472,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             outsideTrendStreak = 0;
             if (state.lossPool === 0) {
               state.step = 0;
-              recoveryWaitStartedAt = 0;
-              outsideSplitRemaining = splitsTotal;
               recoveryGateText = '';
               log('Recovery #' + roundNum + ' WIN (+$' + profit.toFixed(2) + ') -> Loss cleared! Returning to Main Strategy.');
             } else {
-              if (isOutside) {
-                outsideSplitRemaining = Math.max(1, splitLeft - 1);
-              }
-              log('Recovery #' + roundNum + ' PARTIAL (+$' + profit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2) + (isOutside ? (' (Split next ' + outsideSplitRemaining + ' left)') : ''));
+              log('Recovery #' + roundNum + ' PARTIAL (+$' + profit.toFixed(2) + ') -> Remaining pool $' + state.lossPool.toFixed(2));
             }
             state.cooldownUntil = Date.now() + 3000;
           } else {
@@ -1508,7 +1483,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
             state.step = stepUsed + 1;
             calmStreak = 0;
             outsideTrendStreak = 0;
-            outsideSplitRemaining = splitsTotal;
             state.cooldownUntil = Date.now() + (isOutside ? 30000 : 45000);
             log('Recovery #' + roundNum + ' LOSS (-$' + Math.abs(profit).toFixed(2) + ') -> Pool $' + state.lossPool.toFixed(2) + ' (S' + state.step + ') · Cooling ' + (isOutside ? 30 : 45) + 's');
           }
@@ -1516,10 +1490,10 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           renderKpis();
 
           if (state.pnl >= tp) {
-            const waitMins = Math.max(0, Math.min(1440, Math.round(Number(el('tpCooldown').value) || 0)));
-            if (waitMins > 0) {
-              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + waitMins + ' min before next round.');
-              stopSession(waitMins);
+            const waitSecs = getTpCooldownSeconds();
+            if (waitSecs > 0) {
+              log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Waiting ' + formatWaitDuration(waitSecs) + ' before next round.');
+              stopSession(waitSecs);
             } else {
               log('Take Profit reached (+$' + state.pnl.toFixed(2) + ' / $' + tp.toFixed(2) + '). Engine stopped.');
               stopSession(0);
@@ -1695,8 +1669,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         outsideTrendStreak = 0;
         lastAssessedR25Seq = -1;
         lastAssessedOutSeq = -1;
-        recoveryWaitStartedAt = state.lossPool > 0 ? Date.now() : 0;
-        outsideSplitRemaining = getRecOutSplits();
         r25HistorySynced = false;
         MARKETS.forEach((m) => {
           buffers[m.symbol].prices = [];
@@ -1729,8 +1701,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
               lastGateLogTag = '';
               calmStreak = 0;
               outsideTrendStreak = 0;
-              recoveryWaitStartedAt = 0;
-              outsideSplitRemaining = getRecOutSplits();
               const pick = rows.find((r) => r.contract && r.def.symbol !== state.avoidSymbol) || rows.find((r) => r.contract);
               if (pick) void runOneCycle(pick);
             }
@@ -1740,7 +1710,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         await connectTransport();
       }
 
-      function stopSession(repeatMinutes) {
+      function stopSession(repeatSeconds) {
         clearTpCooldown();
         running = false;
         connecting = false;
@@ -1753,8 +1723,8 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         clearTransport();
         while (waiters.length) waiters.pop();
 
-        if (repeatMinutes && repeatMinutes > 0) {
-          const targetAt = Date.now() + repeatMinutes * 60 * 1000;
+        if (repeatSeconds && repeatSeconds > 0) {
+          const targetAt = Date.now() + repeatSeconds * 1000;
           el('startBtn').textContent = 'Cancel TP Wait';
           el('startBtn').classList.add('stop');
           const updateWaitLabel = () => {
@@ -1768,14 +1738,12 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
           tpCooldownTimer = setTimeout(() => {
             clearTpCooldown();
             state.pnl = 0; state.lossPool = 0; state.step = 0; state.recRounds = 0;
-            recoveryWaitStartedAt = 0;
-            outsideSplitRemaining = getRecOutSplits();
             state.avoidSymbol = null; state.cooldownUntil = 0;
             if (mode === 'paper') state.balance = 1000;
             renderKpis();
-            log('TP cooldown (' + repeatMinutes + 'm) finished — starting next round.');
+            log('TP cooldown (' + formatWaitDuration(repeatSeconds) + ') finished — starting next round.');
             void startSession();
-          }, repeatMinutes * 60 * 1000);
+          }, repeatSeconds * 1000);
         } else {
           el('startBtn').textContent = 'Start Engine';
           el('startBtn').classList.remove('stop');
@@ -1796,8 +1764,6 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         lastGateLogTag = '';
         calmStreak = 0;
         outsideTrendStreak = 0;
-        recoveryWaitStartedAt = 0;
-        outsideSplitRemaining = getRecOutSplits();
         state.avoidSymbol = null; state.cooldownUntil = 0;
         if (mode === 'paper') state.balance = 1000;
         el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';

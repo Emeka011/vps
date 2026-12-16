@@ -14,6 +14,7 @@ type TradeMode = 'paper' | 'live';
 type AccountEnv = 'demo' | 'real';
 type AuthMethod = 'pat' | 'token';
 type MainStrategy = 'differ_accu' | 'differ_only';
+type RecoveryStrategy = 'ends_between' | 'goes_outside';
 type ThemeMode = 'dark' | 'light';
 type ContractKind = 'ACCU' | 'DIGITDIFF' | null;
 
@@ -28,7 +29,6 @@ interface ActiveRecoveryTrade {
   status: 'OPEN';
   symbol: string;
   contractType: 'EXPIRYRANGE' | 'UPORDOWN';
-  splitInfo?: string;
   spot: number;
   entrySpot: number;
   highLevel: number;
@@ -85,6 +85,7 @@ interface PublicBotState {
     accountEnv: AccountEnv;
     authMethod: AuthMethod;
     mainStrategy: MainStrategy;
+    recoveryStrategy: RecoveryStrategy;
     demoAccountId: string;
     realAccountId: string;
     appId: string;
@@ -94,16 +95,13 @@ interface PublicBotState {
     stake: number;
     tp: number;
     sl: number;
-    tpCooldownMinutes: number;
+    tpCooldownSeconds: number;
     recoveryDurationMin: number;
     recoveryHighBarrier: number;
     recoveryLowBarrier: number;
-    recoveryOutEnabled: boolean;
-    recoveryOutDelaySec: number;
     recoveryOutDurationMin: number;
     recoveryOutHighBarrier: number;
     recoveryOutLowBarrier: number;
-    recoveryOutSplits: number;
     schedule: ScheduleConfig;
   };
 }
@@ -197,6 +195,7 @@ export default function App() {
   const [accountEnv, setAccountEnv] = useState<AccountEnv>('demo');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('pat');
   const [mainStrategy, setMainStrategy] = useState<MainStrategy>('differ_accu');
+  const [recoveryStrategy, setRecoveryStrategy] = useState<RecoveryStrategy>('ends_between');
   const [demoAccountId, setDemoAccountId] = useState('');
   const [realAccountId, setRealAccountId] = useState('');
   const [appId, setAppId] = useState('34ZPunMz335VLx0Liy0Jy');
@@ -206,16 +205,14 @@ export default function App() {
   const [stakeInput, setStakeInput] = useState('1');
   const [tpInput, setTpInput] = useState('10');
   const [slInput, setSlInput] = useState('15');
-  const [tpCooldownInput, setTpCooldownInput] = useState('38');
+  const [tpWaitMinInput, setTpWaitMinInput] = useState('38');
+  const [tpWaitSecInput, setTpWaitSecInput] = useState('0');
   const [recDurationInput, setRecDurationInput] = useState('2');
   const [recHighBarrierInput, setRecHighBarrierInput] = useState('+2.000');
   const [recLowBarrierInput, setRecLowBarrierInput] = useState('-2.000');
-  const [recOutEnabled, setRecOutEnabled] = useState(true);
-  const [recOutDelaySecInput, setRecOutDelaySecInput] = useState('15');
   const [recOutDurationInput, setRecOutDurationInput] = useState('2');
   const [recOutHighBarrierInput, setRecOutHighBarrierInput] = useState('+0.900');
   const [recOutLowBarrierInput, setRecOutLowBarrierInput] = useState('-0.900');
-  const [recOutSplitsInput, setRecOutSplitsInput] = useState('2');
   const [schedEnabled, setSchedEnabled] = useState(false);
   const [schedStart, setSchedStart] = useState('08:00');
   const [schedStop, setSchedStop] = useState('22:00');
@@ -230,22 +227,22 @@ export default function App() {
       setAccountEnv(c.accountEnv);
       setAuthMethod(c.authMethod);
       setMainStrategy(c.mainStrategy === 'differ_only' ? 'differ_only' : 'differ_accu');
+      setRecoveryStrategy(c.recoveryStrategy === 'goes_outside' ? 'goes_outside' : 'ends_between');
       setDemoAccountId(c.demoAccountId || '');
       setRealAccountId(c.realAccountId || '');
       setAppId(c.appId || (c.authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'));
       setStakeInput(String(c.stake));
       setTpInput(String(c.tp));
       setSlInput(String(c.sl));
-      setTpCooldownInput(String(c.tpCooldownMinutes ?? 38));
+      const totalWaitSec = Math.max(0, Math.round(c.tpCooldownSeconds ?? 2280));
+      setTpWaitMinInput(String(Math.floor(totalWaitSec / 60)));
+      setTpWaitSecInput(String(totalWaitSec % 60));
       setRecDurationInput(String(c.recoveryDurationMin ?? 2));
       setRecHighBarrierInput(`+${Number(c.recoveryHighBarrier || 2.0).toFixed(3)}`);
       setRecLowBarrierInput(`-${Number(c.recoveryLowBarrier || 2.0).toFixed(3)}`);
-      setRecOutEnabled(c.recoveryOutEnabled !== false);
-      setRecOutDelaySecInput(String(c.recoveryOutDelaySec ?? 15));
       setRecOutDurationInput(String(c.recoveryOutDurationMin ?? 2));
       setRecOutHighBarrierInput(`+${Number(c.recoveryOutHighBarrier || 0.9).toFixed(3)}`);
       setRecOutLowBarrierInput(`-${Number(c.recoveryOutLowBarrier || 0.9).toFixed(3)}`);
-      setRecOutSplitsInput(String(c.recoveryOutSplits ?? 2));
       setSchedEnabled(Boolean(c.schedule.enabled));
       setSchedStart(c.schedule.startTime || '08:00');
       setSchedStop(c.schedule.stopTime || '22:00');
@@ -387,57 +384,47 @@ export default function App() {
     setAuthState((prev) => ({ ...prev, authenticated: false }));
   };
 
-  const buildConfigPayload = (overrides?: Partial<Record<string, unknown>>) => ({
-    mode,
-    accountEnv,
-    authMethod,
-    mainStrategy,
-    demoAccountId: demoAccountId.trim(),
-    realAccountId: realAccountId.trim(),
-    appId: appId.trim() || (authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'),
-    token: patInput.trim() || undefined,
-    demoToken: demoTokenInput.trim() || undefined,
-    realToken: realTokenInput.trim() || undefined,
-    stake: Math.max(0.35, parseFloat(stakeInput) || 1),
-    tp: Math.max(0.5, parseFloat(tpInput) || 10),
-    sl: Math.max(0.35, parseFloat(slInput) || 15),
-    tpCooldownMinutes: Math.max(
-      0,
-      Math.min(1440, Math.round(Number(tpCooldownInput) || 0))
-    ),
-    recoveryDurationMin: Math.max(
-      2,
-      Math.min(60, Math.round(Number(recDurationInput) || 2))
-    ),
-    recoveryHighBarrier: formatBarrierStr(recHighBarrierInput, '+', 2.0),
-    recoveryLowBarrier: formatBarrierStr(recLowBarrierInput, '-', 2.0),
-    recoveryOutEnabled: recOutEnabled,
-    recoveryOutDelaySec: Math.max(
-      0,
-      Math.min(
-        600,
-        Math.round(
-          recOutDelaySecInput.trim() === '' || !Number.isFinite(Number(recOutDelaySecInput))
-            ? 15
-            : Number(recOutDelaySecInput)
-        )
-      )
-    ),
-    recoveryOutDurationMin: Math.max(
-      2,
-      Math.min(60, Math.round(Number(recOutDurationInput) || 2))
-    ),
-    recoveryOutHighBarrier: formatBarrierStr(recOutHighBarrierInput, '+', 0.9),
-    recoveryOutLowBarrier: formatBarrierStr(recOutLowBarrierInput, '-', 0.9),
-    recoveryOutSplits: Math.max(1, Math.min(5, Math.round(Number(recOutSplitsInput) || 2))),
-    schedule: {
-      enabled: schedEnabled,
-      startTime: schedStart,
-      stopTime: schedStop,
-      timeZone: schedTz,
-    },
-    ...(overrides || {}),
-  });
+  const buildConfigPayload = (overrides?: Partial<Record<string, unknown>>) => {
+    const waitMins = Math.max(0, Math.min(1440, Math.round(Number(tpWaitMinInput) || 0)));
+    const waitSecs = Math.max(0, Math.min(59, Math.round(Number(tpWaitSecInput) || 0)));
+    const tpCooldownSeconds = Math.min(86400, waitMins * 60 + waitSecs);
+    return {
+      mode,
+      accountEnv,
+      authMethod,
+      mainStrategy,
+      recoveryStrategy,
+      demoAccountId: demoAccountId.trim(),
+      realAccountId: realAccountId.trim(),
+      appId: appId.trim() || (authMethod === 'pat' ? '34ZPunMz335VLx0Liy0Jy' : '1089'),
+      token: patInput.trim() || undefined,
+      demoToken: demoTokenInput.trim() || undefined,
+      realToken: realTokenInput.trim() || undefined,
+      stake: Math.max(0.35, parseFloat(stakeInput) || 1),
+      tp: Math.max(0.5, parseFloat(tpInput) || 10),
+      sl: Math.max(0.35, parseFloat(slInput) || 15),
+      tpCooldownSeconds,
+      recoveryDurationMin: Math.max(
+        2,
+        Math.min(60, Math.round(Number(recDurationInput) || 2))
+      ),
+      recoveryHighBarrier: formatBarrierStr(recHighBarrierInput, '+', 2.0),
+      recoveryLowBarrier: formatBarrierStr(recLowBarrierInput, '-', 2.0),
+      recoveryOutDurationMin: Math.max(
+        2,
+        Math.min(60, Math.round(Number(recOutDurationInput) || 2))
+      ),
+      recoveryOutHighBarrier: formatBarrierStr(recOutHighBarrierInput, '+', 0.9),
+      recoveryOutLowBarrier: formatBarrierStr(recOutLowBarrierInput, '-', 0.9),
+      schedule: {
+        enabled: schedEnabled,
+        startTime: schedStart,
+        stopTime: schedStop,
+        timeZone: schedTz,
+      },
+      ...(overrides || {}),
+    };
+  };
 
   const handleSaveConfig = async (overrides?: Partial<Record<string, unknown>>) => {
     setActionError(null);
@@ -473,6 +460,11 @@ export default function App() {
   const handleSwitchMainStrategy = async (nextStrategy: MainStrategy) => {
     setMainStrategy(nextStrategy);
     await handleSaveConfig({ mainStrategy: nextStrategy });
+  };
+
+  const handleSwitchRecoveryStrategy = async (nextRec: RecoveryStrategy) => {
+    setRecoveryStrategy(nextRec);
+    await handleSaveConfig({ recoveryStrategy: nextRec });
   };
 
   const handleToggleEngine = async () => {
@@ -1057,159 +1049,172 @@ export default function App() {
             </div>
 
             <div>
-              <label htmlFor="tpCooldown" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
-                Wait After TP (min)
+              <label htmlFor="tpWaitMin" className="block text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1">
+                Wait After TP (min / sec)
               </label>
-              <input
-                id="tpCooldown"
-                type="number"
-                step="1"
-                min="0"
-                max="1440"
-                value={tpCooldownInput}
-                onChange={(e) => setTpCooldownInput(e.target.value)}
-                title="Minutes to wait after Take Profit is reached before starting next round (0 = stop)"
-                className={`${inputClass} font-mono-tabular`}
-              />
-            </div>
-          </div>
-
-          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
-            <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
-              Recovery · Vol 25 Ends Between (EXPIRYRANGE)
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label htmlFor="recDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Dur (min)
-                </label>
+              <div className="grid grid-cols-2 gap-1.5">
                 <input
-                  id="recDur"
+                  id="tpWaitMin"
                   type="number"
                   step="1"
-                  min="2"
-                  max="60"
-                  value={recDurationInput}
-                  onChange={(e) => setRecDurationInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
-              <div>
-                <label htmlFor="recHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  High (+)
-                </label>
-                <input
-                  id="recHigh"
-                  type="text"
-                  value={recHighBarrierInput}
-                  onChange={(e) => setRecHighBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
-              <div>
-                <label htmlFor="recLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Low (-)
-                </label>
-                <input
-                  id="recLow"
-                  type="text"
-                  value={recLowBarrierInput}
-                  onChange={(e) => setRecLowBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
-            </div>
-            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-              9-layer quiet-range filter (Variance Ratio, slope, box compression, mid-range centering &amp; 2-tick lock) blocks trends &amp; spikes.
-            </p>
-          </div>
-
-          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
-            <label className="flex items-center justify-between gap-2 text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2 cursor-pointer">
-              <span>Backup Trending · Vol 25 Goes Outside</span>
-              <input
-                type="checkbox"
-                checked={recOutEnabled}
-                onChange={(e) => setRecOutEnabled(e.target.checked)}
-                className="w-4 h-4 accent-[#2563eb] cursor-pointer"
-              />
-            </label>
-            <div className="grid grid-cols-3 gap-2 mb-2">
-              <div>
-                <label htmlFor="recOutDelay" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Fallback (s)
-                </label>
-                <input
-                  id="recOutDelay"
-                  type="number"
-                  step="5"
                   min="0"
-                  max="600"
-                  value={recOutDelaySecInput}
-                  onChange={(e) => setRecOutDelaySecInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                  max="1440"
+                  value={tpWaitMinInput}
+                  onChange={(e) => setTpWaitMinInput(e.target.value)}
+                  placeholder="Min"
+                  aria-label="Wait After TP minutes"
+                  title="Minutes to wait after Take Profit (0 min + 0 sec = stop)"
+                  className={`${inputClass} font-mono-tabular`}
                 />
-              </div>
-              <div>
-                <label htmlFor="recOutSplits" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Split Trades
-                </label>
                 <input
-                  id="recOutSplits"
+                  id="tpWaitSec"
                   type="number"
                   step="1"
-                  min="1"
-                  max="5"
-                  value={recOutSplitsInput}
-                  onChange={(e) => setRecOutSplitsInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
-              <div>
-                <label htmlFor="recOutDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Dur (min)
-                </label>
-                <input
-                  id="recOutDur"
-                  type="number"
-                  step="1"
-                  min="2"
-                  max="60"
-                  value={recOutDurationInput}
-                  onChange={(e) => setRecOutDurationInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                  min="0"
+                  max="59"
+                  value={tpWaitSecInput}
+                  onChange={(e) => setTpWaitSecInput(e.target.value)}
+                  placeholder="Sec"
+                  aria-label="Wait After TP seconds"
+                  title="Seconds (0-59) to wait after Take Profit"
+                  className={`${inputClass} font-mono-tabular`}
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label htmlFor="recOutHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  High (+)
-                </label>
-                <input
-                  id="recOutHigh"
-                  type="text"
-                  value={recOutHighBarrierInput}
-                  onChange={(e) => setRecOutHighBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
-              <div>
-                <label htmlFor="recOutLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
-                  Low (-)
-                </label>
-                <input
-                  id="recOutLow"
-                  type="text"
-                  value={recOutLowBarrierInput}
-                  onChange={(e) => setRecOutLowBarrierInput(e.target.value)}
-                  className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
-                />
-              </div>
+          </div>
+
+          <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
+            <div className="text-xs font-medium text-slate-600 dark:text-[#94a3b8] mb-1.5">
+              Recovery Strategy (Vol 25 · 1-Shot Full Recovery)
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
-              When Ends Between waits &ge; {recOutDelaySecInput || 15}s in a trend, triggers R_25 Goes Outside (~8% payout) across {recOutSplitsInput || 2} split trades once breakout velocity &amp; touch rate align.
-            </p>
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg mb-3">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleSwitchRecoveryStrategy('ends_between')}
+                className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  recoveryStrategy === 'ends_between'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+                }`}
+              >
+                Ends Between
+              </button>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleSwitchRecoveryStrategy('goes_outside')}
+                className={`py-1.5 px-2.5 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  recoveryStrategy === 'goes_outside'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+                }`}
+              >
+                Goes Outside
+              </button>
+            </div>
+
+            {recoveryStrategy === 'ends_between' ? (
+              <>
+                <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
+                  Vol 25 Ends Between (EXPIRYRANGE)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="recDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Dur (min)
+                    </label>
+                    <input
+                      id="recDur"
+                      type="number"
+                      step="1"
+                      min="2"
+                      max="60"
+                      value={recDurationInput}
+                      onChange={(e) => setRecDurationInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      High (+)
+                    </label>
+                    <input
+                      id="recHigh"
+                      type="text"
+                      value={recHighBarrierInput}
+                      onChange={(e) => setRecHighBarrierInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Low (-)
+                    </label>
+                    <input
+                      id="recLow"
+                      type="text"
+                      value={recLowBarrierInput}
+                      onChange={(e) => setRecLowBarrierInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
+                  9-layer quiet-range filter blocks trends &amp; spikes and scales one full stake (~18% yield) to clear the loss pool.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="text-xs font-medium text-slate-800 dark:text-[#f8fafc] mb-2">
+                  Vol 25 Goes Outside (UPORDOWN)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="recOutDur" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Dur (min)
+                    </label>
+                    <input
+                      id="recOutDur"
+                      type="number"
+                      step="1"
+                      min="2"
+                      max="60"
+                      value={recOutDurationInput}
+                      onChange={(e) => setRecOutDurationInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recOutHigh" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      High (+)
+                    </label>
+                    <input
+                      id="recOutHigh"
+                      type="text"
+                      value={recOutHighBarrierInput}
+                      onChange={(e) => setRecOutHighBarrierInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="recOutLow" className="block text-[11px] text-slate-500 dark:text-[#94a3b8] mb-1">
+                      Low (-)
+                    </label>
+                    <input
+                      id="recOutLow"
+                      type="text"
+                      value={recOutLowBarrierInput}
+                      onChange={(e) => setRecOutLowBarrierInput(e.target.value)}
+                      className="w-full bg-white text-slate-900 border border-slate-300 dark:bg-[#0b1120] dark:text-[#f8fafc] dark:border-[#334155] rounded-lg px-2 py-1.5 text-xs font-mono-tabular focus:outline-2 focus:outline-[#2563eb]"
+                    />
+                  </div>
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-[#94a3b8]">
+                  Waits for upward/downward R_25 trend breakout (VR &ge; 1.35 &amp; 98% touch rate) and places one full recovery stake (~8% yield) with no splitting.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="mb-4 pt-3.5 border-t border-slate-200 dark:border-[#1e293b]">
@@ -1326,7 +1331,10 @@ export default function App() {
           </button>
 
           <div className="mt-3 pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs text-slate-500 dark:text-[#94a3b8]">
-            Main: {mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'} · Loss Recovery: Vol 25 Ends Between (calm) + Goes Outside 2-split fallback (trending)
+            Main: {mainStrategy === 'differ_only' ? 'Differs Only' : 'Differs + Accumulator'} · Loss Recovery:{' '}
+            {recoveryStrategy === 'goes_outside'
+              ? 'Vol 25 Goes Outside (1-shot trend)'
+              : 'Vol 25 Ends Between (1-shot calm)'}
           </div>
         </section>
 
@@ -1385,9 +1393,11 @@ export default function App() {
                 <h3 className="text-[15px] font-semibold">
                   {activeRecoveryTrade
                     ? activeRecoveryTrade.contractType === 'UPORDOWN'
-                      ? `Vol 25 Goes Outside Recovery (R_25${activeRecoveryTrade.splitInfo ? ` · ${activeRecoveryTrade.splitInfo}` : ''})`
+                      ? 'Vol 25 Goes Outside Recovery (R_25)'
                       : 'Vol 25 Ends Between Recovery (R_25)'
-                    : 'Vol 25 Dual-Regime Recovery (R_25)'}
+                    : recoveryStrategy === 'goes_outside'
+                    ? 'Vol 25 Goes Outside Recovery (R_25)'
+                    : 'Vol 25 Ends Between Recovery (R_25)'}
                 </h3>
                 <span className="font-mono-tabular text-xs font-medium text-amber-600 dark:text-[#f59e0b] whitespace-nowrap">
                   {activeRecoveryTrade ? recoveryCountdownText : `Target: $${lossPool.toFixed(2)}`}
@@ -1408,7 +1418,10 @@ export default function App() {
                     {!activeRecoveryTrade ? (
                       <tr>
                         <td colSpan={5} className="py-2.5 px-2.5 text-slate-600 dark:text-[#94a3b8] font-mono-tabular">
-                          {recoveryGateText || `Scanning R_25 calm/trending regime to recover $${lossPool.toFixed(2)} loss...`}
+                          {recoveryGateText ||
+                            (recoveryStrategy === 'goes_outside'
+                              ? `Scanning R_25 upward/downward trend to recover $${lossPool.toFixed(2)} loss...`
+                              : `Scanning R_25 quiet range to recover $${lossPool.toFixed(2)} loss...`)}
                         </td>
                       </tr>
                     ) : (
@@ -1429,7 +1442,7 @@ export default function App() {
                         <tr className="border-b border-slate-200 dark:border-[#1e293b]">
                           <td className="py-2 px-2.5">
                             {activeRecoveryTrade.contractType === 'UPORDOWN'
-                              ? `Goes Outside (UPORDOWN${activeRecoveryTrade.splitInfo ? ` · ${activeRecoveryTrade.splitInfo}` : ''})`
+                              ? 'Goes Outside (UPORDOWN)'
                               : 'Ends Between (EXPIRYRANGE)'}
                           </td>
                           <td className="py-2 px-2.5 text-right font-mono-tabular">
