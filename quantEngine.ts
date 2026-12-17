@@ -326,6 +326,9 @@ export class QuantBotEngine {
 
   running = false;
   private busy = false;
+  private connecting = false;
+  private lastMsg = 0;
+  private reconnectAttempts = 0;
   private ws: WebSocket | null = null;
   private isPat = false;
   private reqId = 100;
@@ -334,6 +337,7 @@ export class QuantBotEngine {
   private simTimer: ReturnType<typeof setInterval> | null = null;
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private tpTimeout: ReturnType<typeof setTimeout> | null = null;
   private tpNextRunAt: number | null = null;
   private historyTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -377,14 +381,19 @@ export class QuantBotEngine {
   }
 
   private loadConfig(): QuantConfig {
+    const envDemoId = cleanAscii(process.env.DERIV_DEMO_ACCOUNT_ID || process.env.DERIV_ACCOUNT_ID || '');
+    const envRealId = cleanAscii(process.env.DERIV_REAL_ACCOUNT_ID || '');
+    const envToken = cleanAscii(process.env.DERIV_API_TOKEN || '');
+    const envAppId = cleanAscii(process.env.DERIV_APP_ID || '');
+
     const defaults: QuantConfig = {
-      mode: 'paper',
+      mode: envToken ? 'live' : 'paper',
       accountEnv: 'demo',
       authMethod: 'pat',
-      appId: '34ZPunMz335VLx0Liy0Jy',
-      demoAccountId: '',
-      realAccountId: '',
-      token: '',
+      appId: envAppId || '34ZPunMz335VLx0Liy0Jy',
+      demoAccountId: envDemoId,
+      realAccountId: envRealId,
+      token: envToken,
       mainStrategy: 'adaptive_quant',
       recoveryStrategy: 'auto_sniper',
       recoverySplit: 'two_step',
@@ -410,8 +419,8 @@ export class QuantBotEngine {
         accountEnv: saved.accountEnv === 'real' ? 'real' : 'demo',
         authMethod: saved.authMethod === 'token' ? 'token' : 'pat',
         appId: cleanAscii(saved.appId) || defaults.appId,
-        demoAccountId: cleanAscii(saved.demoAccountId),
-        realAccountId: cleanAscii(saved.realAccountId),
+        demoAccountId: cleanAscii(saved.demoAccountId) || defaults.demoAccountId,
+        realAccountId: cleanAscii(saved.realAccountId) || defaults.realAccountId,
         token: savedToken || defaults.token,
         mainStrategy:
           saved.mainStrategy === 'digit_safe_18' ||
@@ -983,6 +992,7 @@ export class QuantBotEngine {
         if (settled) return;
         settled = true;
         clearTimeout(t);
+        this.lastMsg = Date.now();
         this.ws = s;
         resolve();
       });
@@ -996,6 +1006,7 @@ export class QuantBotEngine {
       });
 
       s.on('message', (raw) => {
+        this.lastMsg = Date.now();
         let d: any;
         try {
           d = JSON.parse(raw.toString());
@@ -1040,7 +1051,9 @@ export class QuantBotEngine {
       s.on('close', () => {
         if (this.ws === s) {
           this.ws = null;
-          if (this.running) this.connStatus = 'Disconnected';
+          if (this.running) {
+            this.scheduleReconnect('WebSocket closed — reconnecting...');
+          }
         }
       });
     });
@@ -1372,18 +1385,7 @@ export class QuantBotEngine {
     }
   }
 
-  stop(waitSec = 0): void {
-    if (this.tpTimeout) {
-      clearTimeout(this.tpTimeout);
-      this.tpTimeout = null;
-    }
-    this.tpNextRunAt = null;
-    this.running = false;
-    this.busy = false;
-    if (this.loopTimer) {
-      clearInterval(this.loopTimer);
-      this.loopTimer = null;
-    }
+  private clearTransport(): void {
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
@@ -1392,15 +1394,18 @@ export class QuantBotEngine {
       clearInterval(this.simTimer);
       this.simTimer = null;
     }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     for (const ht of this.historyTimers) clearTimeout(ht);
     this.historyTimers = [];
 
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
-      p.reject(new Error('Stopped'));
+      p.reject(new Error('Disconnected'));
     }
     this.pending.clear();
-    this.listeners.clear();
 
     if (this.ws) {
       try {
@@ -1411,48 +1416,34 @@ export class QuantBotEngine {
       }
       this.ws = null;
     }
-
-    if (waitSec > 0) {
-      this.tpNextRunAt = Date.now() + waitSec * 1000;
-      this.connStatus = 'TP Cooldown';
-      this.tpTimeout = setTimeout(() => {
-        this.tpTimeout = null;
-        this.tpNextRunAt = null;
-        this.pnl = 0;
-        this.peakPnl = 0;
-        this.lossPool = 0;
-        this.recoveryStep = 0;
-        this.recMonitorText = '';
-        if (this.config.mode === 'paper') this.balance = 1000;
-        void this.start();
-      }, waitSec * 1000);
-    } else {
-      this.connStatus = 'Stopped';
-    }
   }
 
-  async start(): Promise<{ ok: boolean; error?: string }> {
-    if (this.tpTimeout) {
-      clearTimeout(this.tpTimeout);
-      this.tpTimeout = null;
-    }
-    this.tpNextRunAt = null;
+  private scheduleReconnect(reason: string): void {
+    if (!this.running || this.reconnectTimer) return;
+    this.clearTransport();
+    this.reconnectAttempts++;
+    const delayMs = Math.min(15000, 3000 + Math.min(this.reconnectAttempts - 1, 4) * 3000);
+    this.connStatus = 'Reconnecting...';
+    this.log(`${reason} (retry in ${Math.round(delayMs / 1000)}s)`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.running) void this.connectTransport();
+    }, delayMs);
+  }
 
+  private async connectTransport(): Promise<{ ok: boolean; error?: string; fatal?: boolean }> {
+    if (!this.running || this.connecting) return { ok: true };
+    this.connecting = true;
+    this.clearTransport();
     const c = this.config;
-    this.initBuffers();
-    this.running = true;
-    this.busy = false;
-    this.cooldownUntil = 0;
-    this.confirmKey = '';
-    this.confirmCount = 0;
     this.connStatus = 'Connecting...';
 
     try {
       if (c.mode === 'live') {
-        if (!c.token) throw new Error('Paste your PAT or API Token first.');
+        if (!c.token) throw Object.assign(new Error('Paste your PAT or API Token first.'), { fatal: true });
         if (c.authMethod === 'pat') {
           const acct = c.accountEnv === 'real' ? c.realAccountId : c.demoAccountId;
-          if (!acct) throw new Error('Enter Account ID for PAT OTP.');
+          if (!acct) throw Object.assign(new Error('Enter Account ID for PAT OTP.'), { fatal: true });
           this.isPat = true;
           const resp = await fetch(
             `https://api.derivws.com/trading/v1/options/accounts/${encodeURIComponent(acct)}/otp`,
@@ -1466,9 +1457,22 @@ export class QuantBotEngine {
               signal: AbortSignal.timeout(12000),
             }
           );
-          const j: any = await resp.json();
+          const rawText = await resp.text().catch(() => '');
+          let j: any = null;
+          try {
+            j = rawText ? JSON.parse(rawText) : null;
+          } catch {
+            // ignore non-JSON body
+          }
           const url = j?.data?.url || j?.url;
-          if (!resp.ok || !url) throw new Error(j?.message || 'PAT OTP failed');
+          if (!resp.ok || !url) {
+            const detail = j?.message || rawText.slice(0, 120) || resp.statusText || 'HTTP error';
+            const errMsg = `PAT OTP failed (${resp.status}): ${detail}`;
+            if (resp.status === 401 || resp.status === 403) {
+              throw Object.assign(new Error(errMsg), { fatal: true });
+            }
+            throw new Error(errMsg);
+          }
           await this.openWs(url);
           const b = await this.sendRpc({ balance: 1 });
           if (b.balance) {
@@ -1478,11 +1482,21 @@ export class QuantBotEngine {
         } else {
           this.isPat = false;
           await this.openWs(`wss://ws.derivws.com/websockets/v3?app_id=${encodeURIComponent(c.appId)}`);
-          const auth = await this.sendRpc({ authorize: c.token });
+          const auth = await this.sendRpc({ authorize: c.token }).catch((e) => {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (/InvalidToken|Unauthorized/i.test(msg)) {
+              throw Object.assign(new Error(msg), { fatal: true });
+            }
+            throw e;
+          });
           if (auth.authorize) {
             this.balance = round2(Number(auth.authorize.balance));
             this.currency = auth.authorize.currency || 'USD';
           }
+        }
+        if (!this.running || !this.ws) {
+          this.connecting = false;
+          return { ok: true };
         }
         this.sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
         this.connStatus = `Live · ${c.accountEnv.toUpperCase()}`;
@@ -1543,40 +1557,149 @@ export class QuantBotEngine {
         }, 24000);
       }
 
-      this.log('Engine started across all 10 Volatility Indices.');
-      this.loopTimer = setInterval(() => {
-        if (!this.running) return;
-        const cNow = this.config;
-        const evalRes = this.evaluateMain(cNow);
-        this.metrics = evalRes.metrics;
-        if (this.busy || Date.now() < this.cooldownUntil) return;
-        if (this.lossPool > 0) {
-          const rec = this.evaluateRecovery(cNow);
-          if (!rec) {
-            this.confirmKey = '';
-            this.confirmCount = 0;
-            this.recMonitorText = 'Scanning all 10 indices for >=94% sniper gate...';
-            return;
-          }
-          const k = `${rec.symbol}:${rec.contract}:${rec.barrier}`;
-          this.confirmCount = this.confirmKey === k ? this.confirmCount + 1 : 1;
-          this.confirmKey = k;
-          if (this.confirmCount < 2) return;
-          this.confirmKey = '';
-          this.confirmCount = 0;
-          void this.execRecovery(rec);
-        } else if (evalRes.best) {
-          void this.execMain(evalRes.best);
-        }
-      }, 650);
-
+      this.reconnectAttempts = 0;
+      this.connecting = false;
+      this.log(
+        this.buffers['R_25'].prices.length > 0
+          ? 'Reconnected across all 10 Volatility Indices.'
+          : 'Engine started across all 10 Volatility Indices.'
+      );
       return { ok: true };
-    } catch (err) {
+    } catch (err: any) {
+      this.connecting = false;
       const msg = err instanceof Error ? err.message : String(err);
-      this.log(`Start failed: ${msg}`);
-      this.stop(0);
+      if (err?.fatal) {
+        this.log(`Start failed: ${msg}`);
+        this.stop(0);
+        return { ok: false, error: msg, fatal: true };
+      }
+      if (this.running) {
+        this.scheduleReconnect(`Connection error: ${msg}`);
+      }
       return { ok: false, error: msg };
     }
+  }
+
+  stop(waitSec = 0): void {
+    if (this.tpTimeout) {
+      clearTimeout(this.tpTimeout);
+      this.tpTimeout = null;
+    }
+    this.tpNextRunAt = null;
+    this.running = false;
+    this.busy = false;
+    this.connecting = false;
+    this.reconnectAttempts = 0;
+    if (this.loopTimer) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+    this.listeners.clear();
+    this.clearTransport();
+
+    if (waitSec > 0) {
+      this.tpNextRunAt = Date.now() + waitSec * 1000;
+      this.connStatus = 'TP Cooldown';
+      this.tpTimeout = setTimeout(() => {
+        this.tpTimeout = null;
+        this.tpNextRunAt = null;
+        this.pnl = 0;
+        this.peakPnl = 0;
+        this.lossPool = 0;
+        this.recoveryStep = 0;
+        this.recMonitorText = '';
+        if (this.config.mode === 'paper') this.balance = 1000;
+        void this.start();
+      }, waitSec * 1000);
+    } else {
+      this.connStatus = 'Stopped';
+    }
+  }
+
+  async start(): Promise<{ ok: boolean; error?: string }> {
+    if (this.tpTimeout) {
+      clearTimeout(this.tpTimeout);
+      this.tpTimeout = null;
+    }
+    this.tpNextRunAt = null;
+
+    const c = this.config;
+    if (c.mode === 'live') {
+      if (!c.token) {
+        const msg = 'Paste your PAT or API Token first.';
+        this.log(`Start failed: ${msg}`);
+        return { ok: false, error: msg };
+      }
+      if (c.authMethod === 'pat') {
+        const acct = c.accountEnv === 'real' ? c.realAccountId : c.demoAccountId;
+        if (!acct) {
+          const msg = 'Enter Account ID for PAT OTP.';
+          this.log(`Start failed: ${msg}`);
+          return { ok: false, error: msg };
+        }
+      }
+    }
+
+    this.initBuffers();
+    this.running = true;
+    this.busy = false;
+    this.connecting = false;
+    this.reconnectAttempts = 0;
+    this.lastMsg = 0;
+    this.cooldownUntil = 0;
+    this.confirmKey = '';
+    this.confirmCount = 0;
+    this.connStatus = 'Connecting...';
+
+    if (this.loopTimer) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+    this.loopTimer = setInterval(() => {
+      if (!this.running) return;
+      const now = Date.now();
+      const cNow = this.config;
+      if (
+        cNow.mode === 'live' &&
+        !this.connecting &&
+        this.ws &&
+        this.ws.readyState === WebSocket.OPEN &&
+        this.lastMsg > 0 &&
+        now - this.lastMsg > 45000
+      ) {
+        this.scheduleReconnect('Stale socket detected — reconnecting...');
+        return;
+      }
+      const evalRes = this.evaluateMain(cNow);
+      this.metrics = evalRes.metrics;
+      const transportReady =
+        cNow.mode === 'paper' || (this.ws && this.ws.readyState === WebSocket.OPEN);
+      if (!transportReady || this.busy || now < this.cooldownUntil) return;
+      if (this.lossPool > 0) {
+        const rec = this.evaluateRecovery(cNow);
+        if (!rec) {
+          this.confirmKey = '';
+          this.confirmCount = 0;
+          this.recMonitorText = 'Scanning all 10 indices for >=94% sniper gate...';
+          return;
+        }
+        const k = `${rec.symbol}:${rec.contract}:${rec.barrier}`;
+        this.confirmCount = this.confirmKey === k ? this.confirmCount + 1 : 1;
+        this.confirmKey = k;
+        if (this.confirmCount < 2) return;
+        this.confirmKey = '';
+        this.confirmCount = 0;
+        void this.execRecovery(rec);
+      } else if (evalRes.best) {
+        void this.execMain(evalRes.best);
+      }
+    }, 650);
+
+    const connRes = await this.connectTransport();
+    if (!connRes.ok && connRes.fatal) {
+      return { ok: false, error: connRes.error };
+    }
+    return { ok: true };
   }
 
   reset(): void {

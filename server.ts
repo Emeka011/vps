@@ -129,7 +129,7 @@ const MARKETS: MarketDef[] = [
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const AUTH_FILE = resolveInsideData('auth.json');
 const CONFIG_FILE = resolveInsideData('config.json');
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SECRET_FILE = resolveInsideData('.secret');
 const revokedTokens = new Set<string>();
 const bootTime = Date.now();
 
@@ -147,6 +147,25 @@ function ensureDataDir(): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 }
+
+function loadOrCreateSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    ensureDataDir();
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 const r2 = (n: number): number => {
   if (!Number.isFinite(n)) return 0;
