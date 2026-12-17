@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuantEdge — Standalone Deriv Multi-Regime &amp; Sniper Recovery Bot</title>
+  <style>
+    :root {
+      --bg: #020617;
+      --surface: #0f172a;
+      --surface2: #1e293b;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #2563eb;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: var(--blue);
+    }
+    .btn.stop { background: var(--red); }
+    .btn.secondary {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid #334155;
+    }
+    .layout {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+    .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 780px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-weight: 500;
+    }
+    td { padding: 8px 6px; border-bottom: 1px solid rgba(30,41,59,0.55); }
+    .right { text-align: right; }
+    .green { color: #4ade80; }
+    .red { color: #f87171; }
+    .amber { color: #fbbf24; }
+    .blue { color: #60a5fa; }
+    .muted { color: var(--muted); }
+    .section-title { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+    .log-box { max-height: 220px; overflow-y: auto; font-size: 11px; }
+    .log-row { padding: 5px 0; border-bottom: 1px solid rgba(30,41,59,0.5); color: var(--muted); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">QuantEdge Standalone (PAPER)</div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span id="connStatus" class="mono muted" style="font-size:12px;">Ready</span>
+      <button id="toggleBtn" class="btn">Start Engine</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="card sidebar">
+      <div class="section-title" style="margin-bottom:0;">Engine Controls</div>
+      <div class="grid-2">
+        <div>
+          <label>Trade Mode</label>
+          <select id="mode">
+            <option value="paper">Paper Dry-Run</option>
+            <option value="live">Live Trade</option>
+          </select>
+        </div>
+        <div>
+          <label>Account Env</label>
+          <select id="accountEnv">
+            <option value="demo">Demo</option>
+            <option value="real">Real</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="liveCreds" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #334155;border-radius:8px;">
+        <div class="grid-2">
+          <div>
+            <label>Auth Method</label>
+            <select id="authMethod">
+              <option value="pat">PAT (OTP)</option>
+              <option value="token">API Token</option>
+            </select>
+          </div>
+          <div>
+            <label>App ID</label>
+            <input id="appId" type="text" />
+          </div>
+        </div>
+        <div id="patFields" class="grid-2">
+          <div>
+            <label>Demo Account ID</label>
+            <input id="demoAccountId" type="text" placeholder="DOT..." />
+          </div>
+          <div>
+            <label>Real Account ID</label>
+            <input id="realAccountId" type="text" placeholder="ROT..." />
+          </div>
+        </div>
+        <div>
+          <label>Token (Paste locally — never stored in export)</label>
+          <input id="token" type="password" placeholder="Paste Deriv PAT or API Token" />
+        </div>
+      </div>
+
+      <div>
+        <label>Main Strategy (Target ~1 Loss / 6+ Wins)</label>
+        <select id="mainStrategy">
+          <option value="adaptive_quant">Adaptive Quant (Range + O1/U8 + Touch)</option>
+          <option value="digit_safe_18">Digit Over 1 / Under 8</option>
+          <option value="calm_range">Calm Ends Between (EXPIRYRANGE)</option>
+          <option value="differs_accu">Differs + Accu (Hardened)</option>
+        </select>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label>Recovery Sniper</label>
+          <select id="recoveryStrategy">
+            <option value="auto_sniper">Auto Multi-Index</option>
+            <option value="ends_between">Ends Between</option>
+            <option value="anti_trend_notouch">Anti-Trend No-Touch</option>
+            <option value="digit_safe_09">Digit Over 0 / Under 9</option>
+          </select>
+        </div>
+        <div>
+          <label>Recovery Split</label>
+          <select id="recoverySplit">
+            <option value="two_step">2-Step Split</option>
+            <option value="one_shot">1-Shot Full</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div><label>Base Stake ($)</label><input id="baseStake" type="number" step="0.1" min="0.35" /></div>
+        <div><label>Max Rec Stake ($)</label><input id="maxRecoveryStake" type="number" step="1" min="1" /></div>
+        <div><label>Take Profit ($)</label><input id="takeProfit" type="number" step="0.5" min="0.5" /></div>
+        <div><label>Stop Loss ($)</label><input id="stopLoss" type="number" step="1" min="1" /></div>
+        <div><label>Profit Lock (%)</label><input id="trailingLockPct" type="number" step="5" min="0" max="90" /></div>
+        <div>
+          <label>TP Wait (min / sec)</label>
+          <div class="grid-2">
+            <input id="tpWaitMin" type="number" min="0" max="1440" />
+            <input id="tpWaitSec" type="number" min="0" max="59" />
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div><label>Rec Dur (m)</label><input id="recDurationMin" type="number" min="2" max="60" /></div>
+        <div><label>R_25 (+)</label><input id="recHighOffset" type="number" step="0.1" min="0.5" /></div>
+        <div><label>R_25 (-)</label><input id="recLowOffset" type="number" step="0.1" min="0.5" /></div>
+      </div>
+
+      <button id="resetBtn" class="btn secondary">Reset Session Ledger</button>
+    </aside>
+
+    <main class="main">
+      <div class="kpis">
+        <div class="card">
+          <div class="kpi-label">Session P/L</div>
+          <div id="kpiPnl" class="kpi-val mono">$0.00</div>
+          <div id="kpiBounds" class="kpi-sub mono">TP +$10 · SL -$25</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Balance</div>
+          <div id="kpiBal" class="kpi-val mono">$1000.00</div>
+          <div id="kpiLock" class="kpi-sub mono">Trailing Lock Ready</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Main / Sniper Win Rate</div>
+          <div id="kpiWr" class="kpi-val mono">—</div>
+          <div id="kpiWl" class="kpi-sub mono">0W/0L · 0W/0L</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Recovery Pool</div>
+          <div id="kpiPool" class="kpi-val mono">Clear</div>
+          <div id="kpiCap" class="kpi-sub mono">2-Step Split</div>
+        </div>
+      </div>
+
+      <section id="recPanel" class="card hidden" style="border-color: var(--amber);">
+        <div class="section-title amber">Sniper Recovery Monitor</div>
+        <div id="recMonitorText" class="mono" style="font-size:12px;"></div>
+      </section>
+
+      <section class="card">
+        <div class="section-title">Multi-Index Quantitative Matrix (10 Volatility Indices)</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Index</th>
+                <th class="right">Spot</th>
+                <th class="right">Hurst / VR20</th>
+                <th class="right">ER15 / Z</th>
+                <th class="right">P95 Range</th>
+                <th>Regime</th>
+                <th>Signal</th>
+              </tr>
+            </thead>
+            <tbody id="matrixBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="grid-2">
+        <section class="card">
+          <div class="section-title">Execution Ledger</div>
+          <div style="max-height:240px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr><th>Time</th><th>Index</th><th>Contract</th><th class="right">Stake</th><th class="right">P/L</th><th>Phase</th></tr>
+              </thead>
+              <tbody id="ledgerBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-title">Activity Log</div>
+          <div id="logBox" class="log-box mono"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+<script>
+(function(){
+  const MARKETS = [{"symbol":"1HZ10V","label":"Vol 10 (1s)","pip":2,"seed":6420.15,"tickIntervalSec":1,"volAnnual":0.1},{"symbol":"R_10","label":"Vol 10","pip":3,"seed":6312.421,"tickIntervalSec":2,"volAnnual":0.1},{"symbol":"1HZ25V","label":"Vol 25 (1s)","pip":2,"seed":21045.8,"tickIntervalSec":1,"volAnnual":0.25},{"symbol":"R_25","label":"Vol 25","pip":3,"seed":1940.512,"tickIntervalSec":2,"volAnnual":0.25},{"symbol":"1HZ50V","label":"Vol 50 (1s)","pip":2,"seed":184102.45,"tickIntervalSec":1,"volAnnual":0.5},{"symbol":"R_50","label":"Vol 50","pip":4,"seed":158.4215,"tickIntervalSec":2,"volAnnual":0.5},{"symbol":"1HZ75V","label":"Vol 75 (1s)","pip":2,"seed":7240.32,"tickIntervalSec":1,"volAnnual":0.75},{"symbol":"R_75","label":"Vol 75","pip":4,"seed":342910.4821,"tickIntervalSec":2,"volAnnual":0.75},{"symbol":"1HZ100V","label":"Vol 100 (1s)","pip":2,"seed":1492.75,"tickIntervalSec":1,"volAnnual":1},{"symbol":"R_100","label":"Vol 100","pip":2,"seed":1412.64,"tickIntervalSec":2,"volAnnual":1}];
+  const PRESET = {"mode":"paper","accountEnv":"demo","authMethod":"pat","demoAccountId":"","realAccountId":"","appId":"34ZPunMz335VLx0Liy0Jy","mainStrategy":"adaptive_quant","recoveryStrategy":"auto_sniper","recoverySplit":"two_step","baseStake":1,"takeProfit":10,"stopLoss":25,"maxRecoveryStake":18,"trailingLockPct":60,"tpWaitMin":15,"tpWaitSec":0,"recDurationMin":2,"recHighOffset":2,"recLowOffset":2};
+
+  const $ = (id) => document.getElementById(id);
+  const round2 = (n) => (!Number.isFinite(n) ? 0 : Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100);
+  const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+  const stdDev = (a) => {
+    if (a.length < 2) return 0;
+    const m = mean(a);
+    return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length);
+  };
+
+  Object.keys(PRESET).forEach((k) => { if ($(k)) $(k).value = PRESET[k]; });
+  function syncCredVisibility() {
+    const isLive = $('mode').value === 'live';
+    $('liveCreds').classList.toggle('hidden', !isLive);
+    $('patFields').classList.toggle('hidden', $('authMethod').value !== 'pat');
+  }
+  $('mode').addEventListener('change', syncCredVisibility);
+  $('authMethod').addEventListener('change', syncCredVisibility);
+  syncCredVisibility();
+
+  const state = {
+    running: false,
+    busy: false,
+    ws: null,
+    isPat: false,
+    reqId: 100,
+    pending: new Map(),
+    listeners: new Set(),
+    simTimer: null,
+    loopTimer: null,
+    pingTimer: null,
+    tpTimeout: null,
+    tpTick: null,
+    cooldownUntil: 0,
+    avoidSymbol: null,
+    confirmKey: '',
+    confirmCount: 0,
+    balance: 1000,
+    currency: 'USD',
+    pnl: 0,
+    peakPnl: 0,
+    lossPool: 0,
+    recoveryStep: 0,
+    mainWins: 0,
+    mainLosses: 0,
+    recWins: 0,
+    recLosses: 0,
+    buffers: {}
+  };
+
+  function initBuffers() {
+    state.buffers = {};
+    MARKETS.forEach((m) => {
+      state.buffers[m.symbol] = { def: m, prices: [], digits: [], sim: m.seed };
+    });
+  }
+  initBuffers();
+
+  function log(msg) {
+    const row = document.createElement('div');
+    row.className = 'log-row';
+    row.textContent = new Date().toLocaleTimeString() + ' · ' + msg;
+    const box = $('logBox');
+    box.prepend(row);
+    while (box.children.length > 90) box.lastChild.remove();
+  }
+
+  function cfg() {
+    return {
+      mode: $('mode').value,
+      accountEnv: $('accountEnv').value,
+      authMethod: $('authMethod').value,
+      appId: $('appId').value.trim() || '1089',
+      demoAccountId: $('demoAccountId').value.trim(),
+      realAccountId: $('realAccountId').value.trim(),
+      token: $('token').value.trim(),
+      mainStrategy: $('mainStrategy').value,
+      recoveryStrategy: $('recoveryStrategy').value,
+      recoverySplit: $('recoverySplit').value,
+      baseStake: Math.max(0.35, Number($('baseStake').value) || 1),
+      maxRecoveryStake: Math.max(1, Number($('maxRecoveryStake').value) || 15),
+      takeProfit: Math.max(0.5, Number($('takeProfit').value) || 10),
+      stopLoss: Math.max(1, Number($('stopLoss').value) || 25),
+      trailingLockPct: Math.min(90, Math.max(0, Number($('trailingLockPct').value) || 0)),
+      tpWaitMin: Math.max(0, Number($('tpWaitMin').value) || 0),
+      tpWaitSec: Math.min(59, Math.max(0, Number($('tpWaitSec').value) || 0)),
+      recDurationMin: Math.max(2, Number($('recDurationMin').value) || 2),
+      recHighOffset: Math.max(0.5, Number($('recHighOffset').value) || 2.0),
+      recLowOffset: Math.max(0.5, Number($('recLowOffset').value) || 2.0),
+    };
+  }
+
+  function computeHurst(prices) {
+    if (prices.length < 70) return 0.5;
+    const ret = [];
+    for (let i = 1; i < prices.length; i++) ret.push(prices[i] - prices[i - 1]);
+    const lags = [8, 16, 32, 64].filter((w) => w <= Math.floor(ret.length / 2));
+    if (lags.length < 2) return 0.5;
+    const lx = [], ly = [];
+    for (const w of lags) {
+      const blocks = Math.floor(ret.length / w);
+      let rs = 0, v = 0;
+      for (let b = 0; b < blocks; b++) {
+        const seg = ret.slice(b * w, (b + 1) * w);
+        const m = mean(seg), s = stdDev(seg);
+        let c = 0, mx = -Infinity, mn = Infinity;
+        for (const x of seg) { c += x - m; if (c > mx) mx = c; if (c < mn) mn = c; }
+        if (s > 1e-9) { rs += (mx - mn) / s; v++; }
+      }
+      if (v > 0 && rs > 0) { lx.push(Math.log(w)); ly.push(Math.log(rs / v)); }
+    }
+    if (lx.length < 2) return 0.5;
+    const mx = mean(lx), my = mean(ly);
+    let num = 0, den = 0;
+    for (let i = 0; i < lx.length; i++) { num += (lx[i] - mx) * (ly[i] - my); den += (lx[i] - mx) ** 2; }
+    return Math.max(0.18, Math.min(0.85, Number((den > 0 ? num / den : 0.5).toFixed(2))));
+  }
+
+  function computeVR(prices, q, win = 160) {
+    if (prices.length < q + 25) return 1;
+    const sl = prices.slice(-Math.min(prices.length, win));
+    let v1 = 0;
+    for (let i = 1; i < sl.length; i++) v1 += (sl[i] - sl[i - 1]) ** 2;
+    v1 /= sl.length - 1;
+    if (v1 <= 1e-12) return 1;
+    let vq = 0, cnt = 0;
+    for (let i = q; i < sl.length; i++) { vq += (sl[i] - sl[i - q]) ** 2; cnt++; }
+    return Number(((vq / (cnt || 1)) / (q * v1)).toFixed(2));
+  }
+
+  function computeER(prices, w) {
+    if (prices.length <= w) return 0;
+    const sl = prices.slice(-(w + 1));
+    let p = 0;
+    for (let i = 1; i < sl.length; i++) p += Math.abs(sl[i] - sl[i - 1]);
+    return p > 1e-12 ? Number((Math.abs(sl[sl.length - 1] - sl[0]) / p).toFixed(2)) : 0;
+  }
+
+  function computeEntropy(digits) {
+    if (digits.length < 20) return 1;
+    const c = new Array(10).fill(0);
+    digits.forEach((d) => { if (d >= 0 && d <= 9) c[d]++; });
+    let h = 0;
+    for (let d = 0; d <= 9; d++) if (c[d] > 0) { const p = c[d] / digits.length; h -= p * Math.log2(p); }
+    return Number((h / Math.log2(10)).toFixed(3));
+  }
+
+  function empiricalExcursions(prices, horizon, hi, lo) {
+    const n = prices.length;
+    if (n < horizon + 25) return { inRange: 0, noTouchHi: 0, noTouchLo: 0 };
+    let inR = 0, nth = 0, ntl = 0, tot = 0;
+    const start = Math.max(0, n - Math.max(170, horizon + 90));
+    for (let i = start; i <= n - 1 - horizon; i++) {
+      tot++;
+      const e = prices[i], ex = prices[i + horizon];
+      if (ex < e + hi && ex > e - lo) inR++;
+      let th = false, tl = false;
+      for (let j = i + 1; j <= i + horizon; j++) {
+        if (prices[j] >= e + hi) th = true;
+        if (prices[j] <= e - lo) tl = true;
+        if (th && tl) break;
+      }
+      if (!th) nth++;
+      if (!tl) ntl++;
+    }
+    return { inRange: tot ? inR / tot : 0, noTouchHi: tot ? nth / tot : 0, noTouchLo: tot ? ntl / tot : 0 };
+  }
+
+  function analyzeBuffer(b, c) {
+    const p = b.prices, d = b.digits, n = p.length, def = b.def;
+    if (n < 40) return { symbol: def.symbol, label: def.label, price: p[n-1]||0, pip: def.pip, count: n, hurst: 0.5, vr10: 1, vr20: 1, er15: 0, er60: 0, atrRatio: 1, zScore: 0, entropy: 1, regime: 'Warmup', p95: 0, avgDelta: 1e-4 };
+    const deltas = [];
+    for (let i = 1; i < n; i++) deltas.push(Math.abs(p[i] - p[i - 1]));
+    const baseD = mean(deltas.slice(-140)) || 1e-6;
+    const shortD = mean(deltas.slice(-10));
+    const sd = stdDev(deltas.slice(-140)) || baseD;
+    const maxD = Math.max(...deltas.slice(-6));
+    const atrRatio = Number((shortD / baseD).toFixed(2));
+    const zScore = Number(((maxD - baseD) / sd).toFixed(2));
+    const hurst = computeHurst(p.slice(-220));
+    const vr10 = computeVR(p, 10, 140);
+    const vr20 = computeVR(p, 20, 180);
+    const er15 = computeER(p, 15);
+    const er60 = computeER(p, Math.min(60, n - 2));
+    const entropy = computeEntropy(d.slice(-100));
+    const hTicks = Math.min(140, Math.max(25, Math.round((c.recDurationMin * 60) / def.tickIntervalSec)));
+    const bar = Math.max(Math.pow(10, -def.pip) * 15, baseD * Math.sqrt(hTicks) * 1.95);
+    const exc = empiricalExcursions(p, hTicks, bar, bar);
+    let regime = 'Balanced';
+    if (zScore >= 2.2 || atrRatio >= 1.38) regime = 'Spike / Volatile';
+    else if (er15 >= 0.42 && vr10 >= 1.12 && hurst >= 0.54) regime = 'Clean Trend';
+    else if (vr20 <= 0.72 && er60 <= 0.24 && hurst <= 0.46 && atrRatio <= 0.98) regime = 'Calm Range';
+    return { symbol: def.symbol, label: def.label, price: p[n-1], pip: def.pip, count: n, hurst, vr10, vr20, er15, er60, atrRatio, zScore, entropy, regime, p95: Number((exc.inRange * 100).toFixed(1)), avgDelta: baseD };
+  }
+
+  function evaluateMain(c) {
+    const metrics = [], cands = [];
+    for (const def of MARKETS) {
+      const b = state.buffers[def.symbol];
+      const m = analyzeBuffer(b, c);
+      metrics.push(m);
+      if (m.count < 60) continue;
+      const p = b.prices, d = b.digits, n = p.length;
+
+      if ((c.mainStrategy === 'adaptive_quant' || c.mainStrategy === 'calm_range') && m.count >= 120 && m.vr20 <= 0.74 && m.er60 <= 0.25 && m.zScore <= 1.7 && m.atrRatio <= 1.02) {
+        const hT = Math.min(120, Math.round(120 / def.tickIntervalSec));
+        const bar = Number(Math.max(m.avgDelta * Math.sqrt(hT) * 1.75, Math.pow(10, -def.pip) * 15).toFixed(def.pip));
+        const exc = empiricalExcursions(p, hT, bar, bar);
+        if (exc.inRange >= 0.85) {
+          cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'EXPIRYRANGE', barrier: '+' + bar.toFixed(def.pip), barrier2: '-' + bar.toFixed(def.pip), duration: 2, unit: 'm', expectedYield: 0.21, score: Math.round(70 + (exc.inRange - 0.84) * 130), tag: 'Calm Range (2m)' });
+        }
+      }
+      if ((c.mainStrategy === 'adaptive_quant' || c.mainStrategy === 'digit_safe_18') && m.entropy >= 0.90 && m.zScore <= 2.1) {
+        const l4 = d.slice(-4), l20 = d.slice(-20), d80 = d.slice(-80);
+        const o1 = d80.filter((x) => x > 1).length / d80.length;
+        const u8 = d80.filter((x) => x < 8).length / d80.length;
+        if (!l4.some((x) => x <= 1) && l20.filter((x) => x <= 1).length <= 3 && o1 >= 0.80) {
+          cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'DIGITOVER', barrier: '1', duration: 1, unit: 't', expectedYield: 0.235, score: Math.round(68 + (o1 - 0.78) * 90), tag: 'Digit Over [1]' });
+        }
+        if (!l4.some((x) => x >= 8) && l20.filter((x) => x >= 8).length <= 3 && u8 >= 0.80) {
+          cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'DIGITUNDER', barrier: '8', duration: 1, unit: 't', expectedYield: 0.235, score: Math.round(68 + (u8 - 0.78) * 90), tag: 'Digit Under [8]' });
+        }
+      }
+      if (c.mainStrategy === 'adaptive_quant' && m.count >= 120 && m.er15 >= 0.48 && m.vr10 >= 1.15 && m.hurst >= 0.56) {
+        const s15 = p[n-1] - p[n-16], s5 = p[n-1] - p[n-6];
+        if ((s15 > 0 && s5 > 0) || (s15 < 0 && s5 < 0)) {
+          const dir = s15 > 0 ? 1 : -1;
+          const hT = Math.min(100, Math.round(120 / def.tickIntervalSec));
+          const tBar = Number(Math.max(m.avgDelta * Math.sqrt(hT) * 0.48, Math.pow(10, -def.pip) * 8).toFixed(def.pip));
+          const exc = empiricalExcursions(p, hT, tBar, tBar);
+          const rate = dir > 0 ? 1 - exc.noTouchHi : 1 - exc.noTouchLo;
+          if (rate >= 0.84) {
+            cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'ONETOUCH', barrier: (dir > 0 ? '+' : '-') + tBar.toFixed(def.pip), duration: 2, unit: 'm', expectedYield: 0.22, score: Math.round(70 + (rate - 0.82) * 110), tag: 'Momentum Touch' });
+          }
+        }
+      }
+      if (c.mainStrategy === 'differs_accu' && m.entropy >= 0.91 && m.atrRatio <= 1.15) {
+        const ld = d[n-1], pd = d[n-2], r20 = d.slice(-20);
+        for (let dg = 0; dg <= 9; dg++) {
+          if (dg === ld || dg === pd) continue;
+          const freq = d.filter((x) => x === dg).length / n;
+          if (freq <= 0.095 && r20.filter((x) => x === dg).length <= 1) {
+            cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'DIGITDIFF', barrier: String(dg), duration: 1, unit: 't', expectedYield: 0.095, score: Math.round(66 + (0.11 - freq) * 140), tag: 'Differs [' + dg + ']' });
+          }
+        }
+      }
+    }
+    cands.sort((a, b) => ((a.symbol === state.avoidSymbol ? 1 : 0) - (b.symbol === state.avoidSymbol ? 1 : 0)) || (b.score - a.score));
+    return { metrics, cands, best: cands[0] || null };
+  }
+
+  function evaluateRecovery(c) {
+    const cands = [];
+    for (const def of MARKETS) {
+      const b = state.buffers[def.symbol];
+      if (!b || b.prices.length < 180) continue;
+      const m = analyzeBuffer(b, c);
+      const p = b.prices.slice(-300), d = b.digits, n = p.length;
+
+      if (c.recoveryStrategy === 'auto_sniper' || c.recoveryStrategy === 'ends_between') {
+        const dur = Math.max(2, c.recDurationMin);
+        const hT = Math.min(140, Math.round((dur * 60) / def.tickIntervalSec));
+        const useR25 = def.symbol === 'R_25' && c.recoveryStrategy === 'ends_between';
+        const hi = useR25 ? c.recHighOffset : Number(Math.max(m.avgDelta * Math.sqrt(hT) * 2.15, Math.pow(10, -def.pip) * 20).toFixed(def.pip));
+        const lo = useR25 ? c.recLowOffset : Number(Math.max(m.avgDelta * Math.sqrt(hT) * 2.15, Math.pow(10, -def.pip) * 20).toFixed(def.pip));
+        const s60 = p.slice(-60);
+        const center = Math.abs(p[n-1] - (Math.max(...s60) + Math.min(...s60)) / 2);
+        const exc = empiricalExcursions(p, hT, hi, lo);
+        if (m.vr10 <= 0.72 && m.vr20 <= 0.66 && m.er15 <= 0.30 && m.er60 <= 0.22 && m.hurst <= 0.46 && m.zScore <= 1.6 && center <= Math.min(hi, lo) * 0.32 && exc.inRange >= 0.935) {
+          cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'EXPIRYRANGE', barrier: '+' + hi.toFixed(def.pip), barrier2: '-' + lo.toFixed(def.pip), duration: dur, unit: 'm', expectedYield: 0.175, empRate: exc.inRange, score: Math.round(80 + (exc.inRange - 0.93) * 240), modeLabel: 'Sniper Ends Between' });
+        }
+      }
+      if (c.recoveryStrategy === 'auto_sniper' || c.recoveryStrategy === 'anti_trend_notouch') {
+        const hT = Math.min(120, Math.round(120 / def.tickIntervalSec));
+        const s10 = p[n-1] - p[n-11], s30 = p[n-1] - p[n-31];
+        if (((s10 > 0 && s30 > 0) || (s10 < 0 && s30 < 0)) && m.er15 >= 0.42 && m.vr10 >= 1.12 && m.hurst >= 0.55) {
+          const up = s30 > 0;
+          const bar = Number(Math.max(m.avgDelta * Math.sqrt(hT) * 1.9, Math.pow(10, -def.pip) * 18).toFixed(def.pip));
+          const exc = empiricalExcursions(p, hT, bar, bar);
+          const surv = up ? exc.noTouchLo : exc.noTouchHi;
+          if (surv >= 0.94) {
+            cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'NOTOUCH', barrier: (up ? '-' : '+') + bar.toFixed(def.pip), duration: 2, unit: 'm', expectedYield: 0.165, empRate: surv, score: Math.round(80 + (surv - 0.93) * 230), modeLabel: 'Anti-Trend No-Touch' });
+          }
+        }
+      }
+      if (c.recoveryStrategy === 'digit_safe_09' || (c.recoveryStrategy === 'auto_sniper' && cands.length === 0)) {
+        if (m.entropy >= 0.92 && m.zScore <= 1.8) {
+          const l5 = d.slice(-5), d120 = d.slice(-120);
+          const zr = d120.filter((x) => x > 0).length / d120.length;
+          const nr = d120.filter((x) => x < 9).length / d120.length;
+          if (!l5.includes(0) && zr >= 0.90) cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'DIGITOVER', barrier: '0', duration: 1, unit: 't', expectedYield: 0.098, empRate: zr, score: 78, modeLabel: 'Sniper Digit O0' });
+          else if (!l5.includes(9) && nr >= 0.90) cands.push({ symbol: def.symbol, label: def.label, price: m.price, pip: def.pip, contract: 'DIGITUNDER', barrier: '9', duration: 1, unit: 't', expectedYield: 0.098, empRate: nr, score: 78, modeLabel: 'Sniper Digit U9' });
+        }
+      }
+    }
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0] || null;
+  }
+
+  function renderUI(evalRes) {
+    const c = cfg();
+    $('kpiPnl').textContent = (state.pnl >= 0 ? '+$' : '-$') + Math.abs(state.pnl).toFixed(2);
+    $('kpiPnl').className = 'kpi-val mono ' + (state.pnl >= 0 ? 'green' : 'red');
+    $('kpiBounds').textContent = 'TP +$' + c.takeProfit + ' · SL -$' + c.stopLoss;
+    $('kpiBal').textContent = (state.currency === 'USD' ? '$' : state.currency + ' ') + state.balance.toFixed(2);
+    const mt = state.mainWins + state.mainLosses, rt = state.recWins + state.recLosses;
+    $('kpiWr').textContent = (mt ? ((state.mainWins / mt) * 100).toFixed(1) + '%' : '—') + ' · ' + (rt ? ((state.recWins / rt) * 100).toFixed(1) + '%' : '—');
+    $('kpiWl').textContent = state.mainWins + 'W/' + state.mainLosses + 'L · ' + state.recWins + 'W/' + state.recLosses + 'L';
+    $('kpiPool').textContent = state.lossPool > 0 ? '$' + state.lossPool.toFixed(2) + ' (S' + state.recoveryStep + ')' : 'Clear';
+    $('kpiPool').className = 'kpi-val mono ' + (state.lossPool > 0 ? 'amber' : '');
+    $('kpiCap').textContent = (c.recoverySplit === 'two_step' ? '2-Step Split' : '1-Shot Full') + ' · Cap $' + c.maxRecoveryStake;
+    $('recPanel').classList.toggle('hidden', state.lossPool <= 0);
+
+    if (evalRes) {
+      const cmap = new Map();
+      evalRes.cands.forEach((x) => { if (!cmap.has(x.symbol)) cmap.set(x.symbol, x); });
+      $('matrixBody').innerHTML = evalRes.metrics.map((m) => {
+        const sig = cmap.get(m.symbol);
+        return '<tr><td>' + m.label + '</td><td class="right mono">' + (m.price ? m.price.toFixed(m.pip) : '—') +
+          '</td><td class="right mono muted">' + m.hurst + ' / ' + m.vr20 + '</td><td class="right mono muted">' +
+          m.er15 + ' / ' + m.zScore + 'σ</td><td class="right mono">' + (m.count >= 120 ? m.p95 + '%' : m.count + 't') +
+          '</td><td>' + m.regime + '</td><td class="mono">' + (sig ? sig.tag + ' (' + sig.score + ')' : 'Wait') + '</td></tr>';
+      }).join('');
+    }
+  }
+
+  function addLedgerRow(symLabel, contract, stake, profit, phase) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td class="mono muted">' + new Date().toLocaleTimeString() + '</td><td>' + symLabel +
+      '</td><td class="mono">' + contract + '</td><td class="right mono">$' + stake.toFixed(2) +
+      '</td><td class="right mono ' + (profit >= 0 ? 'green' : 'red') + '">' + (profit >= 0 ? '+$' : '-$') +
+      Math.abs(profit).toFixed(2) + '</td><td class="mono muted">' + phase + '</td>';
+    $('ledgerBody').prepend(tr);
+    while ($('ledgerBody').children.length > 80) $('ledgerBody').lastChild.remove();
+  }
+
+  function sendRpc(payload) {
+    return new Promise((resolve, reject) => {
+      if (!state.ws || state.ws.readyState !== 1) return reject(new Error('WebSocket closed'));
+      const id = ++state.reqId;
+      const timer = setTimeout(() => { state.pending.delete(id); reject(new Error('RPC timeout')); }, 12000);
+      state.pending.set(id, { resolve, reject, timer });
+      state.ws.send(JSON.stringify({ ...payload, req_id: id }));
+    });
+  }
+
+  function openWs(url) {
+    return new Promise((resolve, reject) => {
+      const s = new WebSocket(url);
+      const t = setTimeout(() => { try { s.close(); } catch {} reject(new Error('Timeout')); }, 8000);
+      s.onopen = () => { clearTimeout(t); state.ws = s; resolve(); };
+      s.onerror = () => { clearTimeout(t); reject(new Error('WS error')); };
+      s.onmessage = (ev) => {
+        let d; try { d = JSON.parse(ev.data); } catch { return; }
+        if (d.req_id && state.pending.has(d.req_id)) {
+          const p = state.pending.get(d.req_id); state.pending.delete(d.req_id); clearTimeout(p.timer);
+          if (d.error) p.reject(new Error(d.error.message || 'API error')); else p.resolve(d);
+        }
+        if (d.history && Array.isArray(d.history.prices)) {
+          const sym = d.echo_req && d.echo_req.ticks_history;
+          const b = state.buffers[sym];
+          if (b) {
+            b.prices = d.history.prices.map(Number).slice(-320);
+            b.digits = b.prices.map((q) => parseInt(q.toFixed(b.def.pip).slice(-1), 10) || 0);
+          }
+        }
+        if (d.tick) {
+          const sym = d.tick.symbol || d.tick.underlying_symbol;
+          const b = state.buffers[sym];
+          const q = Number(d.tick.quote);
+          if (b && Number.isFinite(q)) {
+            b.prices.push(q);
+            b.digits.push(parseInt(q.toFixed(b.def.pip).slice(-1), 10) || 0);
+            if (b.prices.length > 320) { b.prices.shift(); b.digits.shift(); }
+            state.listeners.forEach((fn) => fn(sym, q));
+          }
+        }
+        if (d.balance && d.balance.balance !== undefined) {
+          state.balance = round2(Number(d.balance.balance));
+          state.currency = d.balance.currency || state.currency;
+        }
+      };
+      s.onclose = () => { if (state.ws === s) { state.ws = null; $('connStatus').textContent = 'Disconnected'; } };
+    });
+  }
+
+  function waitTicks(sym, cnt) {
+    return new Promise((resolve, reject) => {
+      const got = [];
+      const fn = (s, q) => {
+        if (s !== sym) return;
+        got.push(q);
+        if (got.length >= cnt) { clearTimeout(t); state.listeners.delete(fn); resolve(got); }
+      };
+      const t = setTimeout(() => { state.listeners.delete(fn); reject(new Error('Tick timeout')); }, 18000);
+      state.listeners.add(fn);
+    });
+  }
+
+  function waitMinutes(sym, mins, earlyFn) {
+    return new Promise((resolve, reject) => {
+      const end = Date.now() + mins * 60000;
+      let done = false;
+      const fn = (s, q) => {
+        if (done || s !== sym || !earlyFn) return;
+        const r = earlyFn(q);
+        if (r) { done = true; clearInterval(chk); state.listeners.delete(fn); resolve({ early: r, spot: q }); }
+      };
+      const chk = setInterval(() => {
+        if (!state.running) { done = true; clearInterval(chk); state.listeners.delete(fn); reject(new Error('Stopped')); }
+        else if (Date.now() >= end) {
+          done = true; clearInterval(chk); state.listeners.delete(fn);
+          const p = state.buffers[sym].prices;
+          resolve({ early: null, spot: p[p.length - 1] || 0 });
+        }
+      }, 250);
+      state.listeners.add(fn);
+    });
+  }
+
+  async function fetchProposal(c, p) {
+    const k1 = state.isPat ? 'underlying_symbol' : 'symbol';
+    const k2 = state.isPat ? 'symbol' : 'underlying_symbol';
+    const make = (k) => {
+      const o = { proposal: 1, amount: p.amount, basis: 'stake', contract_type: p.contract, currency: state.currency, duration: p.duration, duration_unit: p.unit };
+      if (p.barrier !== undefined) o.barrier = p.barrier;
+      if (p.barrier2 !== undefined) o.barrier2 = p.barrier2;
+      o[k] = p.symbol;
+      return o;
+    };
+    let r;
+    try { r = await sendRpc(make(k1)); } catch { r = await sendRpc(make(k2)); }
+    return { id: r.proposal.id, ask: round2(Number(r.proposal.ask_price)), payout: round2(Number(r.proposal.payout)), spot: Number(r.proposal.spot || 0) };
+  }
+
+  function buyAndSettle(id, ask, timeoutMs) {
+    return sendRpc({ buy: id, price: ask }).then((b) => {
+      const cid = b.buy.contract_id, bp = round2(Number(b.buy.buy_price || ask));
+      return new Promise((resolve, reject) => {
+        const s = state.ws;
+        const timer = setTimeout(() => { s.removeEventListener('message', h); reject(new Error('Settlement timeout')); }, timeoutMs);
+        function h(ev) {
+          let d; try { d = JSON.parse(ev.data); } catch { return; }
+          const poc = d.proposal_open_contract;
+          if (!poc || Number(poc.contract_id) !== Number(cid)) return;
+          if (poc.is_sold || (poc.status && poc.status !== 'open')) {
+            clearTimeout(timer); s.removeEventListener('message', h);
+            resolve({ stake: Number(poc.buy_price) > 0 ? round2(Number(poc.buy_price)) : bp, profit: round2(Number(poc.profit)) });
+          }
+        }
+        s.addEventListener('message', h);
+        s.send(JSON.stringify({ proposal_open_contract: 1, contract_id: cid, subscribe: 1 }));
+      });
+    });
+  }
+
+  function checkBounds(c) {
+    const floor = c.trailingLockPct > 0 && state.peakPnl >= c.takeProfit * 0.55 ? round2(state.peakPnl * (c.trailingLockPct / 100)) : null;
+    if (state.pnl >= c.takeProfit || (floor !== null && state.pnl <= floor && state.lossPool === 0)) {
+      const w = c.tpWaitMin * 60 + c.tpWaitSec;
+      log('Session TP / Trailing Lock hit (+$' + state.pnl.toFixed(2) + '). ' + (w > 0 ? 'Waiting ' + w + 's...' : 'Stopped.'));
+      stopEngine(w);
+      return true;
+    }
+    if (state.pnl <= -c.stopLoss) {
+      log('Stop Loss reached (-$' + Math.abs(state.pnl).toFixed(2) + '). Stopped.');
+      stopEngine(0);
+      return true;
+    }
+    return false;
+  }
+
+  function recordTrade(phase, symbol, label, tag, stake, profit) {
+    const c = cfg();
+    state.pnl = round2(state.pnl + profit);
+    if (state.pnl > state.peakPnl) state.peakPnl = state.pnl;
+    if (c.mode === 'paper') state.balance = round2(state.balance + profit);
+    if (phase === 'Main') { if (profit >= 0) state.mainWins++; else state.mainLosses++; }
+    else { if (profit >= 0) state.recWins++; else state.recLosses++; }
+    if (profit >= 0) {
+      state.lossPool = Math.max(0, round2(state.lossPool - profit));
+      if (state.lossPool === 0) state.recoveryStep = 0;
+      state.avoidSymbol = null;
+      state.cooldownUntil = Date.now() + 2500;
+      log(phase + ' WIN ' + label + ' (' + tag + ') +$' + profit.toFixed(2));
+    } else {
+      state.avoidSymbol = symbol;
+      state.lossPool = round2(state.lossPool + Math.abs(profit));
+      state.recoveryStep++;
+      state.cooldownUntil = Date.now() + (phase === 'Recovery' ? 18000 : 2500);
+      log(phase + ' LOSS ' + label + ' (' + tag + ') -$' + Math.abs(profit).toFixed(2) + ' -> Pool $' + state.lossPool.toFixed(2));
+    }
+    addLedgerRow(label, tag, stake, profit, phase === 'Main' ? 'Main' : 'Rec S' + state.recoveryStep);
+    renderUI();
+    checkBounds(c);
+  }
+
+  async function execMain(cand) {
+    const c = cfg();
+    const slRem = round2(c.stopLoss + state.pnl);
+    const risk = c.mode === 'live' && state.balance > 0 ? Math.min(slRem, state.balance) : slRem;
+    if (risk < 0.35) return checkBounds(c);
+    state.busy = true;
+    try {
+      let stake = round2(Math.min(c.baseStake, risk)), profit = 0;
+      if (c.mode === 'paper') {
+        if (cand.unit === 't') {
+          const ts = await waitTicks(cand.symbol, 1);
+          const dg = parseInt(ts[0].toFixed(cand.pip).slice(-1), 10), bar = Number(cand.barrier);
+          const win = cand.contract === 'DIGITOVER' ? dg > bar : cand.contract === 'DIGITUNDER' ? dg < bar : dg !== bar;
+          profit = win ? round2(stake * cand.expectedYield) : -stake;
+        } else {
+          const entry = cand.price, hi = Math.abs(parseFloat(cand.barrier)), lo = cand.barrier2 ? Math.abs(parseFloat(cand.barrier2)) : hi;
+          const isUp = cand.barrier.startsWith('+'), tgt = entry + (isUp ? hi : -hi);
+          const r = await waitMinutes(cand.symbol, cand.duration, cand.contract === 'ONETOUCH' ? (q) => ((isUp && q >= tgt) || (!isUp && q <= tgt) ? 'win' : null) : null);
+          const win = cand.contract === 'ONETOUCH' ? r.early === 'win' : (r.spot < entry + hi && r.spot > entry - lo);
+          profit = win ? round2(stake * cand.expectedYield) : -stake;
+        }
+      } else {
+        const pr = await fetchProposal(c, { ...cand, amount: stake });
+        const st = await buyAndSettle(pr.id, Math.min(risk, pr.ask), cand.unit === 'm' ? 160000 : 35000);
+        stake = st.stake; profit = st.profit;
+      }
+      if (state.running) recordTrade('Main', cand.symbol, cand.label, cand.tag, stake, profit);
+    } catch (e) { log('Main skipped: ' + e.message); state.cooldownUntil = Date.now() + 3000; }
+    finally { state.busy = false; }
+  }
+
+  async function execRecovery(cand) {
+    const c = cfg();
+    const slRem = round2(c.stopLoss + state.pnl);
+    const risk = c.mode === 'live' && state.balance > 0 ? Math.min(slRem, state.balance) : slRem;
+    if (risk < 0.35) return checkBounds(c);
+    state.busy = true;
+    try {
+      const target = c.recoverySplit === 'two_step' && state.lossPool > c.baseStake * 1.35 ? round2(state.lossPool * 0.55) : round2(state.lossPool * 1.02);
+      const cap = Math.min(risk, c.maxRecoveryStake);
+      let stake = 0, profit = 0;
+
+      if (c.mode === 'paper') {
+        stake = round2(Math.max(0.35, Math.min(Math.ceil((target / cand.expectedYield) * 100) / 100, cap)));
+        $('recMonitorText').textContent = cand.label + ' · ' + cand.modeLabel + ' · Stake $' + stake.toFixed(2) + ' · Emp ' + Math.round(cand.empRate * 100) + '%';
+        if (cand.unit === 't') {
+          const ts = await waitTicks(cand.symbol, 1);
+          const dg = parseInt(ts[0].toFixed(cand.pip).slice(-1), 10), bar = Number(cand.barrier);
+          const win = cand.contract === 'DIGITOVER' ? dg > bar : dg < bar;
+          profit = win ? round2(stake * cand.expectedYield) : -stake;
+        } else {
+          const entry = cand.price, hi = Math.abs(parseFloat(cand.barrier)), lo = cand.barrier2 ? Math.abs(parseFloat(cand.barrier2)) : hi;
+          const isHi = cand.barrier.startsWith('+');
+          const hiL = cand.contract === 'EXPIRYRANGE' || isHi ? entry + hi : undefined;
+          const loL = cand.contract === 'EXPIRYRANGE' || !isHi ? entry - lo : undefined;
+          const r = await waitMinutes(cand.symbol, cand.duration, cand.contract === 'NOTOUCH' ? (q) => ((hiL !== undefined && q >= hiL) || (loL !== undefined && q <= loL) ? 'loss' : null) : null);
+          const win = cand.contract === 'NOTOUCH' ? r.early !== 'loss' : (r.spot < hiL && r.spot > loL);
+          profit = win ? round2(stake * cand.expectedYield) : -stake;
+        }
+      } else {
+        let pr = await fetchProposal(c, { ...cand, amount: round2(Math.max(0.35, Math.min(4, risk))) });
+        const y = pr.ask > 0 ? (pr.payout - pr.ask) / pr.ask : 0;
+        if (!(y > 0.015)) throw new Error('Yield too low');
+        stake = round2(Math.max(0.35, Math.min(Math.ceil((target / y) * 100) / 100, cap)));
+        if (Math.abs(stake - pr.ask) >= 0.01) pr = await fetchProposal(c, { ...cand, amount: stake });
+        $('recMonitorText').textContent = cand.label + ' · ' + cand.contract + ' · Stake $' + pr.ask.toFixed(2);
+        const st = await buyAndSettle(pr.id, Math.min(risk, pr.ask), cand.unit === 'm' ? cand.duration * 60000 + 40000 : 35000);
+        stake = st.stake; profit = st.profit;
+      }
+      if (state.running) recordTrade('Recovery', cand.symbol, cand.label, cand.modeLabel, stake, profit);
+    } catch (e) { log('Recovery skipped: ' + e.message); state.cooldownUntil = Date.now() + 3500; }
+    finally { state.busy = false; }
+  }
+
+  function stopEngine(waitSec = 0) {
+    if (state.tpTimeout) { clearTimeout(state.tpTimeout); state.tpTimeout = null; }
+    if (state.tpTick) { clearInterval(state.tpTick); state.tpTick = null; }
+    state.running = false; state.busy = false;
+    if (state.loopTimer) { clearInterval(state.loopTimer); state.loopTimer = null; }
+    if (state.pingTimer) { clearInterval(state.pingTimer); state.pingTimer = null; }
+    if (state.simTimer) { clearInterval(state.simTimer); state.simTimer = null; }
+    state.pending.forEach((p) => { clearTimeout(p.timer); p.reject(new Error('Stopped')); });
+    state.pending.clear();
+    state.listeners.clear();
+    if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch {} state.ws = null; }
+
+    if (waitSec > 0) {
+      const endAt = Date.now() + waitSec * 1000;
+      $('toggleBtn').textContent = 'Cancel Wait (' + waitSec + 's)';
+      $('toggleBtn').className = 'btn stop';
+      $('connStatus').textContent = 'TP Cooldown';
+      state.tpTick = setInterval(() => {
+        const rem = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+        $('toggleBtn').textContent = 'Cancel Wait (' + rem + 's)';
+      }, 1000);
+      state.tpTimeout = setTimeout(() => {
+        state.pnl = 0; state.peakPnl = 0; state.lossPool = 0; state.recoveryStep = 0;
+        if (cfg().mode === 'paper') state.balance = 1000;
+        startEngine();
+      }, waitSec * 1000);
+    } else {
+      $('toggleBtn').textContent = 'Start Engine';
+      $('toggleBtn').className = 'btn';
+      $('connStatus').textContent = 'Stopped';
+    }
+  }
+
+  async function startEngine() {
+    if (state.tpTimeout) { clearTimeout(state.tpTimeout); state.tpTimeout = null; }
+    if (state.tpTick) { clearInterval(state.tpTick); state.tpTick = null; }
+    const c = cfg();
+    initBuffers();
+    state.running = true; state.busy = false; state.cooldownUntil = 0;
+    $('toggleBtn').textContent = 'Stop Engine';
+    $('toggleBtn').className = 'btn stop';
+    $('connStatus').textContent = 'Connecting...';
+
+    try {
+      if (c.mode === 'live') {
+        if (!c.token) throw new Error('Paste your PAT or API Token first.');
+        if (c.authMethod === 'pat') {
+          const acct = c.accountEnv === 'real' ? c.realAccountId : c.demoAccountId;
+          if (!acct) throw new Error('Enter Account ID for PAT OTP.');
+          state.isPat = true;
+          const resp = await fetch('https://api.derivws.com/trading/v1/options/accounts/' + encodeURIComponent(acct) + '/otp', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + c.token, 'Deriv-App-ID': c.appId, 'Content-Type': 'application/json' }
+          });
+          const j = await resp.json();
+          const url = (j && j.data && j.data.url) || (j && j.url);
+          if (!resp.ok || !url) throw new Error((j && j.message) || 'PAT OTP failed');
+          await openWs(url);
+          const b = await sendRpc({ balance: 1 });
+          if (b.balance) { state.balance = round2(Number(b.balance.balance)); state.currency = b.balance.currency || 'USD'; }
+        } else {
+          state.isPat = false;
+          await openWs('wss://ws.derivws.com/websockets/v3?app_id=' + encodeURIComponent(c.appId));
+          const auth = await sendRpc({ authorize: c.token });
+          if (auth.authorize) { state.balance = round2(Number(auth.authorize.balance)); state.currency = auth.authorize.currency || 'USD'; }
+        }
+        sendRpc({ balance: 1, subscribe: 1 }).catch(() => {});
+        $('connStatus').textContent = 'Live · ' + c.accountEnv.toUpperCase();
+      } else {
+        try {
+          state.isPat = false;
+          await openWs('wss://api.derivws.com/trading/v1/options/ws/public');
+          $('connStatus').textContent = 'Paper · Live Deriv Ticks';
+        } catch {
+          $('connStatus').textContent = 'Paper · Local Sim';
+          MARKETS.forEach((m) => {
+            let p = m.seed; const sc = m.seed * 0.00022 * (0.6 + m.volAnnual * 0.8);
+            for (let i = 0; i < 240; i++) { p += (Math.random() - 0.5) * sc * 2; state.buffers[m.symbol].prices.push(Number(p.toFixed(m.pip))); state.buffers[m.symbol].digits.push(parseInt(p.toFixed(m.pip).slice(-1), 10) || 0); }
+            state.buffers[m.symbol].sim = p;
+          });
+          state.simTimer = setInterval(() => {
+            MARKETS.forEach((m) => {
+              const b = state.buffers[m.symbol], sc = m.seed * 0.00022 * (0.6 + m.volAnnual * 0.8);
+              b.sim += (Math.random() - 0.5) * sc * 2;
+              const q = Number(b.sim.toFixed(m.pip));
+              b.prices.push(q); b.digits.push(parseInt(q.toFixed(m.pip).slice(-1), 10) || 0);
+              if (b.prices.length > 320) { b.prices.shift(); b.digits.shift(); }
+              state.listeners.forEach((fn) => fn(m.symbol, q));
+            });
+          }, 850);
+        }
+      }
+
+      if (state.ws && state.ws.readyState === 1) {
+        MARKETS.forEach((m, idx) => {
+          state.ws.send(JSON.stringify({ ticks: m.symbol, subscribe: 1 }));
+          setTimeout(() => { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ ticks_history: m.symbol, count: 280, end: 'latest', style: 'ticks' })); }, idx * 90);
+        });
+        state.pingTimer = setInterval(() => { if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ ping: 1 })); }, 24000);
+      }
+
+      log('Engine started across all 10 Volatility Indices.');
+      state.loopTimer = setInterval(() => {
+        if (!state.running) return;
+        const cNow = cfg(), evalRes = evaluateMain(cNow);
+        renderUI(evalRes);
+        if (state.busy || Date.now() < state.cooldownUntil) return;
+        if (state.lossPool > 0) {
+          const rec = evaluateRecovery(cNow);
+          if (!rec) { state.confirmKey = ''; state.confirmCount = 0; $('recMonitorText').textContent = 'Scanning all 10 indices for >=94% sniper gate...'; return; }
+          const k = rec.symbol + ':' + rec.contract + ':' + rec.barrier;
+          state.confirmCount = state.confirmKey === k ? state.confirmCount + 1 : 1;
+          state.confirmKey = k;
+          if (state.confirmCount < 2) return;
+          state.confirmKey = ''; state.confirmCount = 0;
+          execRecovery(rec);
+        } else if (evalRes.best) {
+          execMain(evalRes.best);
+        }
+      }, 650);
+    } catch (err) {
+      log('Start failed: ' + err.message);
+      stopEngine(0);
+    }
+  }
+
+  $('toggleBtn').addEventListener('click', () => {
+    if (state.running || state.tpTimeout) stopEngine(0);
+    else startEngine();
+  });
+
+  $('resetBtn').addEventListener('click', () => {
+    stopEngine(0);
+    state.pnl = 0; state.peakPnl = 0; state.lossPool = 0; state.recoveryStep = 0;
+    state.mainWins = 0; state.mainLosses = 0; state.recWins = 0; state.recLosses = 0;
+    if (cfg().mode === 'paper') state.balance = 1000;
+    $('ledgerBody').innerHTML = '';
+    $('logBox').innerHTML = '';
+    renderUI();
+  });
+
+  renderUI();
+})();
+</script>
+</body>
+</html>

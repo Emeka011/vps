@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Download, Lock, LogOut, Moon, Sun } from 'lucide-react';
 import { STANDALONE_BOT_HTML } from './standaloneBot';
+import QuantEdgePanel from './QuantEdgePanel';
 
 interface MarketDef {
   symbol: string;
@@ -17,6 +18,20 @@ type MainStrategy = 'differ_accu' | 'differ_only';
 type RecoveryStrategy = 'ends_between' | 'goes_outside';
 type ThemeMode = 'dark' | 'light';
 type ContractKind = 'ACCU' | 'DIGITDIFF' | null;
+type ActiveBotView = 'chooser' | 'steady' | 'quant';
+
+interface BotSummaryItem {
+  running: boolean;
+  tpNextRunAt: number | null;
+  connText: string;
+  pnl: number;
+  mode: TradeMode;
+}
+
+interface BotsSummary {
+  steady: BotSummaryItem;
+  quant: BotSummaryItem;
+}
 
 interface ScheduleConfig {
   enabled: boolean;
@@ -187,6 +202,8 @@ export default function App() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [serverState, setServerState] = useState<PublicBotState | null>(null);
+  const [activeBot, setActiveBot] = useState<ActiveBotView>('chooser');
+  const [botsSummary, setBotsSummary] = useState<BotsSummary | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -276,7 +293,7 @@ export default function App() {
   }, []);
 
   const apiFetch = useCallback(
-    async (url: string, init?: RequestInit): Promise<PublicBotState | null> => {
+    async (url: string, init?: RequestInit): Promise<any> => {
       if (!authToken) return null;
       const res = await fetch(url, {
         ...init,
@@ -288,6 +305,7 @@ export default function App() {
       });
       if (res.status === 401) {
         setAuthToken(null);
+        setActiveBot('chooser');
         formHydratedRef.current = false;
         setAuthState((prev) => ({ ...prev, authenticated: false }));
         return null;
@@ -296,16 +314,32 @@ export default function App() {
       if (!res.ok) {
         throw new Error(data.error || `Request failed (${res.status})`);
       }
-      return data as PublicBotState;
+      return data;
     },
     [authToken]
   );
 
   const pollStatus = useCallback(async () => {
     try {
-      const data = await apiFetch('/api/status');
+      const data = (await apiFetch('/api/status')) as PublicBotState | null;
       if (!data) return;
       setServerState(data);
+      setBotsSummary((prev) => ({
+        steady: {
+          running: data.running,
+          tpNextRunAt: data.tpNextRunAt,
+          connText: data.connText,
+          pnl: data.pnl,
+          mode: data.config.mode,
+        },
+        quant: prev?.quant ?? {
+          running: false,
+          tpNextRunAt: null,
+          connText: 'Ready',
+          pnl: 0,
+          mode: 'paper',
+        },
+      }));
       if (!formHydratedRef.current) {
         formHydratedRef.current = true;
         hydrateFormFromServer(data);
@@ -315,14 +349,52 @@ export default function App() {
     }
   }, [apiFetch, hydrateFormFromServer]);
 
+  const pollSummary = useCallback(async () => {
+    try {
+      const data = (await apiFetch('/api/bots/summary')) as BotsSummary | null;
+      if (data) setBotsSummary(data);
+    } catch {
+      // ignore background summary error
+    }
+  }, [apiFetch]);
+
   useEffect(() => {
     if (!authToken || !authState.authenticated) return;
-    void pollStatus();
-    const timer = setInterval(() => {
+    void pollSummary();
+    if (activeBot === 'steady') {
       void pollStatus();
-    }, 1000);
+      const timer = setInterval(() => {
+        void pollStatus();
+      }, 1000);
+      return () => clearInterval(timer);
+    }
+    const timer = setInterval(() => {
+      void pollSummary();
+    }, 1500);
     return () => clearInterval(timer);
-  }, [authToken, authState.authenticated, pollStatus]);
+  }, [authToken, authState.authenticated, activeBot, pollStatus, pollSummary]);
+
+  const handleQuantStatusSummary = useCallback(
+    (summary: {
+      running: boolean;
+      tpNextRunAt: number | null;
+      connText: string;
+      pnl: number;
+      mode: TradeMode;
+    }) => {
+      setBotsSummary((prev) => ({
+        steady: prev?.steady ?? {
+          running: serverState?.running ?? false,
+          tpNextRunAt: serverState?.tpNextRunAt ?? null,
+          connText: serverState?.connText ?? 'Ready',
+          pnl: serverState?.pnl ?? 0,
+          mode: serverState?.config.mode ?? 'paper',
+        },
+        quant: summary,
+      }));
+    },
+    [serverState]
+  );
 
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -381,6 +453,8 @@ export default function App() {
     }
     setAuthToken(null);
     setServerState(null);
+    setBotsSummary(null);
+    setActiveBot('chooser');
     formHydratedRef.current = false;
     setAuthState((prev) => ({ ...prev, authenticated: false }));
   };
@@ -676,28 +750,175 @@ export default function App() {
     );
   }
 
+  const handleSelectBot = (botKey: 'steady' | 'quant') => {
+    setActiveBot(botKey);
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  if (activeBot === 'chooser') {
+    const sSum = botsSummary?.steady;
+    const qSum = botsSummary?.quant;
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc] flex flex-col">
+        <header className="h-14 border-b border-slate-200 bg-white dark:border-[#1e293b] dark:bg-[#111827] px-4 sm:px-6 flex items-center justify-between gap-4">
+          <span className="font-semibold text-base tracking-tight whitespace-nowrap shrink-0">
+            Trading Cloud
+          </span>
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                  Light
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                  Dark
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-600 hover:text-slate-900 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#94a3b8] dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="w-full max-w-2xl">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-center mb-2">
+              Select Bot Workspace
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-[#94a3b8] text-center mb-6">
+              Open SteadyEdge or QuantEdge. Both run independently 24/7 on your cloud server.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => handleSelectBot('steady')}
+                className="text-left bg-white border border-slate-200 hover:border-[#2563eb] dark:bg-[#111827] dark:border-[#1e293b] dark:hover:border-[#3b82f6] rounded-xl p-5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-lg font-semibold tracking-tight">SteadyEdge</span>
+                  <span
+                    className={`text-xs font-mono-tabular font-medium ${
+                      sSum?.running
+                        ? 'text-emerald-600 dark:text-[#22c55e]'
+                        : 'text-slate-500 dark:text-[#94a3b8]'
+                    }`}
+                  >
+                    {sSum ? (sSum.running ? 'Running' : sSum.tpNextRunAt ? 'TP Wait' : 'Stopped') : 'Ready'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-4">
+                  Differs / Accumulator main engine with Vol 25 1-shot recovery
+                </div>
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs font-mono-tabular">
+                  <span className="text-slate-500 dark:text-[#94a3b8]">
+                    {sSum?.mode === 'live' ? 'Live' : 'Paper'} · {sSum?.connText || 'Ready'}
+                  </span>
+                  <span
+                    className={
+                      (sSum?.pnl ?? 0) >= 0
+                        ? 'text-emerald-600 dark:text-[#22c55e] font-semibold'
+                        : 'text-red-600 dark:text-[#ef4444] font-semibold'
+                    }
+                  >
+                    {(sSum?.pnl ?? 0) >= 0 ? '+$' : '-$'}
+                    {Math.abs(sSum?.pnl ?? 0).toFixed(2)}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectBot('quant')}
+                className="text-left bg-white border border-slate-200 hover:border-[#2563eb] dark:bg-[#111827] dark:border-[#1e293b] dark:hover:border-[#3b82f6] rounded-xl p-5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-lg font-semibold tracking-tight">QuantEdge</span>
+                  <span
+                    className={`text-xs font-mono-tabular font-medium ${
+                      qSum?.running
+                        ? 'text-emerald-600 dark:text-[#22c55e]'
+                        : 'text-slate-500 dark:text-[#94a3b8]'
+                    }`}
+                  >
+                    {qSum ? (qSum.running ? 'Running' : qSum.tpNextRunAt ? 'TP Wait' : 'Stopped') : 'Ready'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500 dark:text-[#94a3b8] mb-4">
+                  10-Index multi-regime quantitative matrix &amp; sniper recovery
+                </div>
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs font-mono-tabular">
+                  <span className="text-slate-500 dark:text-[#94a3b8]">
+                    {qSum?.mode === 'live' ? 'Live' : 'Paper'} · {qSum?.connText || 'Ready'}
+                  </span>
+                  <span
+                    className={
+                      (qSum?.pnl ?? 0) >= 0
+                        ? 'text-emerald-600 dark:text-[#22c55e] font-semibold'
+                        : 'text-red-600 dark:text-[#ef4444] font-semibold'
+                    }
+                  >
+                    {(qSum?.pnl ?? 0) >= 0 ? '+$' : '-$'}
+                    {Math.abs(qSum?.pnl ?? 0).toFixed(2)}
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-[#f8fafc]">
       <header className="h-14 border-b border-slate-200 bg-white dark:border-[#1e293b] dark:bg-[#111827] px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-6">
         <span className="font-semibold text-base tracking-tight whitespace-nowrap shrink-0">
-          SteadyEdge
+          {activeBot === 'quant' ? 'QuantEdge' : 'SteadyEdge'}
         </span>
 
         <nav className="hidden md:flex items-center gap-6 text-sm text-slate-600 dark:text-[#94a3b8]">
-          <a href="#markets" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+          <a
+            href={activeBot === 'quant' ? '#quant-markets' : '#markets'}
+            className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0"
+          >
             Signals
           </a>
-          <a href="#ledger" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+          <a
+            href={activeBot === 'quant' ? '#quant-ledger' : '#ledger'}
+            className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0"
+          >
             Ledger
           </a>
-          <a href="#activity" className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0">
+          <a
+            href={activeBot === 'quant' ? '#quant-activity' : '#activity'}
+            className="hover:text-slate-900 dark:hover:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0"
+          >
             Activity
           </a>
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <span className="hidden sm:inline font-mono-tabular text-xs text-slate-500 dark:text-[#94a3b8] whitespace-nowrap shrink-0">
-            {connText}
+            {activeBot === 'quant' ? (botsSummary?.quant.connText ?? 'Ready') : connText}
           </span>
           <button
             type="button"
@@ -717,14 +938,16 @@ export default function App() {
               </>
             )}
           </button>
-          <button
-            type="button"
-            onClick={handleExportHtml}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Export HTML</span>
-          </button>
+          {activeBot === 'steady' && (
+            <button
+              type="button"
+              onClick={handleExportHtml}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 dark:border-[#334155] dark:bg-[#0b1120] dark:hover:bg-[#1e293b] dark:text-[#f8fafc] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#2563eb]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Export HTML</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleLogout()}
@@ -737,6 +960,50 @@ export default function App() {
         </div>
       </header>
 
+      <div className="border-b border-slate-200 bg-white/80 dark:border-[#1e293b] dark:bg-[#111827]/70 px-4 sm:px-6 py-2.5">
+        <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-3">
+          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 border border-slate-200 dark:bg-[#0b1120] dark:border-[#1e293b] p-1 rounded-lg w-full sm:w-auto sm:min-w-[320px]">
+            <button
+              type="button"
+              onClick={() => handleSelectBot('steady')}
+              className={`px-3.5 py-1.5 rounded-md text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 ${
+                activeBot === 'steady'
+                  ? 'bg-[#2563eb] text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+              }`}
+            >
+              <span>SteadyEdge</span>
+              {botsSummary?.steady.running && (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectBot('quant')}
+              className={`px-3.5 py-1.5 rounded-md text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 ${
+                activeBot === 'quant'
+                  ? 'bg-[#2563eb] text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#94a3b8] dark:hover:text-[#f8fafc]'
+              }`}
+            >
+              <span>QuantEdge</span>
+              {botsSummary?.quant.running && (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+          <span className="hidden sm:inline font-mono-tabular text-xs text-slate-500 dark:text-[#94a3b8] whitespace-nowrap">
+            SteadyEdge {(botsSummary?.steady.pnl ?? 0) >= 0 ? '+$' : '-$'}
+            {Math.abs(botsSummary?.steady.pnl ?? 0).toFixed(2)} · QuantEdge{' '}
+            {(botsSummary?.quant.pnl ?? 0) >= 0 ? '+$' : '-$'}
+            {Math.abs(botsSummary?.quant.pnl ?? 0).toFixed(2)}
+          </span>
+        </div>
+      </div>
+
+      {activeBot === 'quant' ? (
+        <QuantEdgePanel apiFetch={apiFetch} onStatusSummary={handleQuantStatusSummary} />
+      ) : (
       <main className="max-w-[1380px] mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
         <section className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
           <div className="flex items-center justify-between gap-2 mb-3.5">
@@ -1540,7 +1807,7 @@ export default function App() {
                 {lossPool > 0 ? 'Recovery active' : 'Main scan'}
               </span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto smooth-scroll">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-[#1e293b]">
@@ -1580,7 +1847,7 @@ export default function App() {
 
           <div id="ledger" className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
             <h3 className="text-[15px] font-semibold mb-2.5">Execution Ledger</h3>
-            <div className="overflow-x-auto">
+            <div className="max-h-[260px] overflow-y-auto overflow-x-auto smooth-scroll">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-[#1e293b]">
@@ -1633,7 +1900,7 @@ export default function App() {
 
           <div id="activity" className="bg-white border border-slate-200 dark:bg-[#111827] dark:border-[#1e293b] rounded-[10px] p-5">
             <h3 className="text-[15px] font-semibold mb-2.5">Activity Log</h3>
-            <div className="max-h-[180px] overflow-y-auto font-mono-tabular text-xs text-slate-600 dark:text-[#94a3b8] leading-relaxed">
+            <div className="max-h-[200px] overflow-y-auto smooth-scroll font-mono-tabular text-xs text-slate-600 dark:text-[#94a3b8] leading-relaxed">
               {logs.length === 0 ? (
                 <div>Ready.</div>
               ) : (
@@ -1649,6 +1916,7 @@ export default function App() {
           </div>
         </section>
       </main>
+      )}
     </div>
   );
 }

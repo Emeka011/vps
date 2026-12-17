@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { QuantBotEngine } from './quantEngine.ts';
 
 interface MarketDef {
   symbol: string;
@@ -2516,11 +2517,16 @@ class CloudBotEngine {
     this.completedScheduleWindowKey = null;
     if (this.config.mode === 'paper') this.balance = 1000;
     this.ledger = [];
-    this.log('Session reset.');
+    this.logs = [];
   }
 }
 
 const bot = new CloudBotEngine();
+const quantBot = new QuantBotEngine({
+  dataDir: DATA_DIR,
+  encryptSecret,
+  decryptSecret,
+});
 
 function requireAuth(req: Request, res: Response, next: NextFunction): void {
   const auth = req.headers.authorization;
@@ -2557,7 +2563,29 @@ async function startServer() {
     res.json({
       ok: true,
       running: bot.running,
+      quantRunning: quantBot.running,
       uptimeSec: Math.floor((Date.now() - bootTime) / 1000),
+    });
+  });
+
+  app.get('/api/bots/summary', requireAuth, (_req, res) => {
+    const s = bot.getPublicState();
+    const q = quantBot.getPublicState();
+    res.json({
+      steady: {
+        running: s.running,
+        tpNextRunAt: s.tpNextRunAt,
+        connText: s.connText,
+        pnl: s.pnl,
+        mode: s.config.mode,
+      },
+      quant: {
+        running: q.running,
+        tpNextRunAt: q.tpNextRunAt,
+        connText: q.connStatus,
+        pnl: q.pnl,
+        mode: q.config.mode,
+      },
     });
   });
 
@@ -2680,6 +2708,65 @@ async function startServer() {
   app.post('/api/reset', requireAuth, (_req, res) => {
     bot.reset();
     res.json(bot.getPublicState());
+  });
+
+  app.get('/api/quant/status', requireAuth, (_req, res) => {
+    res.json(quantBot.getPublicState());
+  });
+
+  app.post('/api/quant/config', requireAuth, (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid JSON body' });
+      return;
+    }
+    const result = quantBot.updateConfig({
+      mode: body.mode,
+      accountEnv: body.accountEnv,
+      authMethod: body.authMethod,
+      appId: body.appId,
+      demoAccountId: body.demoAccountId,
+      realAccountId: body.realAccountId,
+      token: body.token,
+      clearToken: Boolean(body.clearToken),
+      mainStrategy: body.mainStrategy,
+      recoveryStrategy: body.recoveryStrategy,
+      recoverySplit: body.recoverySplit,
+      baseStake: body.baseStake !== undefined ? Number(body.baseStake) : undefined,
+      maxRecoveryStake: body.maxRecoveryStake !== undefined ? Number(body.maxRecoveryStake) : undefined,
+      takeProfit: body.takeProfit !== undefined ? Number(body.takeProfit) : undefined,
+      stopLoss: body.stopLoss !== undefined ? Number(body.stopLoss) : undefined,
+      trailingLockPct: body.trailingLockPct !== undefined ? Number(body.trailingLockPct) : undefined,
+      tpWaitMin: body.tpWaitMin !== undefined ? Number(body.tpWaitMin) : undefined,
+      tpWaitSec: body.tpWaitSec !== undefined ? Number(body.tpWaitSec) : undefined,
+      recDurationMin: body.recDurationMin !== undefined ? Number(body.recDurationMin) : undefined,
+      recHighOffset: body.recHighOffset !== undefined ? Number(body.recHighOffset) : undefined,
+      recLowOffset: body.recLowOffset !== undefined ? Number(body.recLowOffset) : undefined,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Unable to update QuantEdge settings' });
+      return;
+    }
+    res.json(quantBot.getPublicState());
+  });
+
+  app.post('/api/quant/start', requireAuth, async (_req, res) => {
+    const result = await quantBot.start();
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Unable to start QuantEdge engine' });
+      return;
+    }
+    res.json(quantBot.getPublicState());
+  });
+
+  app.post('/api/quant/stop', requireAuth, (_req, res) => {
+    quantBot.stop(0);
+    res.json(quantBot.getPublicState());
+  });
+
+  app.post('/api/quant/reset', requireAuth, (_req, res) => {
+    quantBot.reset();
+    res.json(quantBot.getPublicState());
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -19,9 +19,13 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
       --green: #16a34a; --amber: #d97706; --red: #dc2626; --row-hover: #f8fafc;
     }
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
       font-family: "DM Sans", system-ui, sans-serif; line-height: 1.5;
+    }
+    .log-box, div[style*="overflow-x:auto"] {
+      scroll-behavior: smooth; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
     }
     h1, h2, h3 { font-family: "Plus Jakarta Sans", system-ui, sans-serif; margin: 0; }
     .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
@@ -1931,6 +1935,7 @@ export const STANDALONE_BOT_HTML = `<!doctype html>
         state.avoidSymbol = null; state.cooldownUntil = 0;
         if (mode === 'paper') state.balance = 1000;
         el('ledgerBody').innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No trades executed yet.</td></tr>';
+        el('logBox').innerHTML = '';
         renderKpis();
       };
       renderKpis();
