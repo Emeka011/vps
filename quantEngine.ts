@@ -345,6 +345,7 @@ export class QuantBotEngine {
 
   private cooldownUntil = 0;
   private weakRangeUntil = 0;
+  private recoveryEnteredAt = 0;
   private avoidSymbol: string | null = null;
   private confirmKey = '';
   private confirmCount = 0;
@@ -849,8 +850,9 @@ export class QuantBotEngine {
       c.recoverySplit === 'micro_1shot' &&
       this.recoveryStep >= 2 &&
       Number.isFinite(effectiveCap) &&
-      this.lossPool > effectiveCap * 0.2;
+      this.lossPool * 1.02 > effectiveCap * 0.145;
     const now = Date.now();
+    const waitElapsedMs = this.recoveryEnteredAt > 0 ? now - this.recoveryEnteredAt : 45000;
 
     for (const def of MARKETS) {
       const b = this.buffers[def.symbol];
@@ -975,7 +977,7 @@ export class QuantBotEngine {
             unit: 'm',
             expectedYield: 0.175,
             empRate: exc.inRange,
-            score: Math.round(80 + (exc.inRange - 0.93) * 240),
+            score: Math.round(82 + (exc.inRange - 0.93) * 240),
             modeLabel: 'Sniper Ends Between',
           });
         }
@@ -985,7 +987,13 @@ export class QuantBotEngine {
         const hT = Math.min(120, Math.round(120 / def.tickIntervalSec));
         const s10 = p[n - 1] - p[n - 11];
         const s30 = p[n - 1] - p[n - 31];
-        if (((s10 > 0 && s30 > 0) || (s10 < 0 && s30 < 0)) && m.er15 >= 0.42 && m.vr10 >= 1.12 && m.hurst >= 0.55) {
+        if (
+          ((s10 > 0 && s30 > 0) || (s10 < 0 && s30 < 0)) &&
+          m.er15 >= 0.38 &&
+          m.vr10 >= 1.08 &&
+          m.hurst >= 0.53 &&
+          m.zScore <= 2.2
+        ) {
           const up = s30 > 0;
           const bar = Number(Math.max(m.avgDelta * Math.sqrt(hT) * 1.9, Math.pow(10, -def.pip) * 18).toFixed(def.pip));
           const exc = empiricalExcursions(p, hT, bar, bar);
@@ -1002,93 +1010,108 @@ export class QuantBotEngine {
               unit: 'm',
               expectedYield: 0.165,
               empRate: surv,
-              score: Math.round(80 + (surv - 0.93) * 230),
+              score: Math.round(84 + (surv - 0.93) * 230),
               modeLabel: 'Anti-Trend No-Touch',
             });
           }
         }
       }
+    }
 
-      if (c.recoveryStrategy === 'digit_safe_09' || (c.recoveryStrategy === 'auto_sniper' && cands.length === 0)) {
-        if (isMicro && c.recoveryStrategy !== 'digit_safe_09') {
-          // On $15 Ladder modes, avoid 9.8% O0/U9 math traps; use strictly filtered ~23.5% O1/U8 instead
-          if (m.entropy >= 0.92 && m.zScore <= 1.7) {
-            const l4 = d.slice(-4);
-            const l20 = d.slice(-20);
-            const d100 = d.slice(-100);
-            const o1 = d100.filter((x) => x > 1).length / d100.length;
-            const u8 = d100.filter((x) => x < 8).length / d100.length;
-            if (!l4.some((x) => x <= 1) && l20.filter((x) => x <= 1).length <= 3 && o1 >= 0.81) {
+    // Only consider digit contracts AFTER scanning all 10 indices for No-Touch / Ends Between,
+    // and in auto_sniper wait at least 45s for a structural sniper before falling back to filtered O1/U8.
+    const allowDigitFallback =
+      !needHighYieldDouble &&
+      (c.recoveryStrategy === 'digit_safe_09' ||
+        (c.recoveryStrategy === 'auto_sniper' && cands.length === 0 && waitElapsedMs >= 45000));
+
+    if (allowDigitFallback) {
+      for (const def of MARKETS) {
+        const b = this.buffers[def.symbol];
+        if (!b || b.prices.length < 180) continue;
+        const m = this.analyzeBuffer(b, c);
+        const d = b.digits;
+
+        if (c.recoveryStrategy === 'digit_safe_09' && !isMicro) {
+          if (m.entropy >= 0.92 && m.zScore <= 1.8) {
+            const l5 = d.slice(-5);
+            const d120 = d.slice(-120);
+            const zr = d120.filter((x) => x > 0).length / d120.length;
+            const nr = d120.filter((x) => x < 9).length / d120.length;
+            if (!l5.includes(0) && zr >= 0.90) {
               cands.push({
                 symbol: def.symbol,
                 label: def.label,
                 price: m.price,
                 pip: def.pip,
                 contract: 'DIGITOVER',
-                barrier: '1',
+                barrier: '0',
                 duration: 1,
                 unit: 't',
-                expectedYield: 0.235,
-                empRate: o1,
-                score: Math.round(79 + (o1 - 0.8) * 140),
-                modeLabel: 'Ladder Sniper O1',
+                expectedYield: 0.098,
+                empRate: zr,
+                score: 78,
+                modeLabel: 'Sniper Digit O0',
               });
-            } else if (!l4.some((x) => x >= 8) && l20.filter((x) => x >= 8).length <= 3 && u8 >= 0.81) {
+            } else if (!l5.includes(9) && nr >= 0.90) {
               cands.push({
                 symbol: def.symbol,
                 label: def.label,
                 price: m.price,
                 pip: def.pip,
                 contract: 'DIGITUNDER',
-                barrier: '8',
+                barrier: '9',
                 duration: 1,
                 unit: 't',
-                expectedYield: 0.235,
-                empRate: u8,
-                score: Math.round(79 + (u8 - 0.8) * 140),
-                modeLabel: 'Ladder Sniper U8',
+                expectedYield: 0.098,
+                empRate: nr,
+                score: 78,
+                modeLabel: 'Sniper Digit U9',
               });
             }
           }
-        } else if (m.entropy >= 0.92 && m.zScore <= 1.8) {
-          const l5 = d.slice(-5);
-          const d120 = d.slice(-120);
-          const zr = d120.filter((x) => x > 0).length / d120.length;
-          const nr = d120.filter((x) => x < 9).length / d120.length;
-          if (!l5.includes(0) && zr >= 0.90) {
+        } else if (m.entropy >= 0.92 && m.zScore <= 1.7) {
+          // Strict filtered ~23.5% O1/U8 fallback instead of 9.8% O0/U9 (avoids 11x over-staking)
+          const l4 = d.slice(-4);
+          const l20 = d.slice(-20);
+          const d100 = d.slice(-100);
+          const o1 = d100.filter((x) => x > 1).length / d100.length;
+          const u8 = d100.filter((x) => x < 8).length / d100.length;
+          if (!l4.some((x) => x <= 1) && l20.filter((x) => x <= 1).length <= 3 && o1 >= 0.81) {
             cands.push({
               symbol: def.symbol,
               label: def.label,
               price: m.price,
               pip: def.pip,
               contract: 'DIGITOVER',
-              barrier: '0',
+              barrier: '1',
               duration: 1,
               unit: 't',
-              expectedYield: 0.098,
-              empRate: zr,
-              score: 78,
-              modeLabel: 'Sniper Digit O0',
+              expectedYield: 0.235,
+              empRate: o1,
+              score: Math.round(79 + (o1 - 0.8) * 140),
+              modeLabel: 'Ladder Sniper O1',
             });
-          } else if (!l5.includes(9) && nr >= 0.90) {
+          } else if (!l4.some((x) => x >= 8) && l20.filter((x) => x >= 8).length <= 3 && u8 >= 0.81) {
             cands.push({
               symbol: def.symbol,
               label: def.label,
               price: m.price,
               pip: def.pip,
               contract: 'DIGITUNDER',
-              barrier: '9',
+              barrier: '8',
               duration: 1,
               unit: 't',
-              expectedYield: 0.098,
-              empRate: nr,
-              score: 78,
-              modeLabel: 'Sniper Digit U9',
+              expectedYield: 0.235,
+              empRate: u8,
+              score: Math.round(79 + (u8 - 0.8) * 140),
+              modeLabel: 'Ladder Sniper U8',
             });
           }
         }
       }
     }
+
     cands.sort(
       (a, b) =>
         (a.symbol === this.avoidSymbol ? 1 : 0) - (b.symbol === this.avoidSymbol ? 1 : 0) || b.score - a.score
@@ -1378,10 +1401,12 @@ export class QuantBotEngine {
       if (profit >= 0) this.recWins++;
       else this.recLosses++;
     }
+    let loggedRecStep = this.recoveryStep;
     if (profit >= 0) {
       this.lossPool = Math.max(0, round2(this.lossPool - profit));
       if (this.lossPool === 0) {
         this.recoveryStep = 0;
+        this.recoveryEnteredAt = 0;
         this.recMonitorText = '';
       }
       this.avoidSymbol = null;
@@ -1389,12 +1414,14 @@ export class QuantBotEngine {
       this.log(`${phase} WIN ${label} (${tag}) +$${profit.toFixed(2)}`);
     } else {
       this.avoidSymbol = symbol;
+      if (this.recoveryEnteredAt === 0) this.recoveryEnteredAt = Date.now();
       this.lossPool = round2(this.lossPool + Math.abs(profit));
       this.recoveryStep++;
+      loggedRecStep = this.recoveryStep;
       this.cooldownUntil = Date.now() + (phase === 'Recovery' ? 18000 : 2500);
       this.log(`${phase} LOSS ${label} (${tag}) -$${Math.abs(profit).toFixed(2)} -> Pool $${this.lossPool.toFixed(2)}`);
     }
-    this.addLedgerRow(label, tag, stake, profit, phase === 'Main' ? 'Main' : `Rec S${this.recoveryStep}`);
+    this.addLedgerRow(label, tag, stake, profit, phase === 'Main' ? 'Main' : `Rec S${loggedRecStep}`);
     this.checkBounds(c);
   }
 
@@ -1770,6 +1797,7 @@ export class QuantBotEngine {
         this.peakPnl = 0;
         this.lossPool = 0;
         this.recoveryStep = 0;
+        this.recoveryEnteredAt = 0;
         this.recMonitorText = '';
         if (this.config.mode === 'paper') this.balance = 1000;
         void this.start();
@@ -1847,9 +1875,17 @@ export class QuantBotEngine {
           this.confirmCount = 0;
           const capEst = Math.min(rCap, cNow.maxRecoveryStake);
           const doubleMode =
-            cNow.recoverySplit === 'micro_1shot' && this.recoveryStep >= 2 && this.lossPool > capEst * 0.2;
+            cNow.recoverySplit === 'micro_1shot' &&
+            this.recoveryStep >= 2 &&
+            this.lossPool * 1.02 > capEst * 0.145;
+          const remWait =
+            cNow.recoveryStrategy === 'auto_sniper' && this.recoveryEnteredAt > 0
+              ? Math.max(0, Math.ceil((45000 - (now - this.recoveryEnteredAt)) / 1000))
+              : 0;
           this.recMonitorText = doubleMode
             ? `Double-Loss 1-Shot: scanning 10 indices for ~34–40% exit (Pool $${this.lossPool.toFixed(2)})...`
+            : remWait > 0
+            ? `Hunting No-Touch / Ends Between (>=94%) across 10 indices · fallback locked ${remWait}s`
             : 'Scanning all 10 indices for >=94% sniper gate...';
           return;
         }
@@ -1878,6 +1914,7 @@ export class QuantBotEngine {
     this.peakPnl = 0;
     this.lossPool = 0;
     this.recoveryStep = 0;
+    this.recoveryEnteredAt = 0;
     this.mainWins = 0;
     this.mainLosses = 0;
     this.recWins = 0;

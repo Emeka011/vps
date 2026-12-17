@@ -225,6 +225,18 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
     }
   };
 
+  const handleApplySafeLadderPreset = async () => {
+    await handleSave({
+      recoveryStrategy: 'auto_sniper',
+      recoverySplit: 'micro_1shot',
+      baseStake: 0.5,
+      maxRecoveryStake: 13,
+      takeProfit: 1.5,
+      stopLoss: 15,
+      trailingLockPct: 75,
+    });
+  };
+
   const handleToggle = async () => {
     setActionError(null);
     setSaveNotice(null);
@@ -496,6 +508,21 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
             </select>
           </div>
         </div>
+
+        {(recoverySplit === 'micro_1shot' || recoverySplit === 'micro_2shot') && maxRecNumeric < 10 && (
+          <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-2">
+            Raise Max Rec Stake to $12–$14 so Step 2 can clear a double loss in 1 shot (currently capped at ${maxRecNumeric}).
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={busyAction || running}
+          onClick={() => void handleApplySafeLadderPreset()}
+          className="w-full rounded-lg py-1.5 px-2.5 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 dark:text-blue-300 dark:bg-blue-950/40 dark:border-blue-800/60 dark:hover:bg-blue-900/50 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          Apply $15–$20 Safe Ladder ($0.50 Base · $13 Cap)
+        </button>
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
