@@ -16,7 +16,7 @@ export type QuantAccountEnv = 'demo' | 'real';
 export type QuantAuthMethod = 'pat' | 'token';
 export type QuantMainStrategy = 'adaptive_quant' | 'digit_safe_18' | 'calm_range' | 'differs_accu';
 export type QuantRecoveryStrategy = 'auto_sniper' | 'ends_between' | 'anti_trend_notouch' | 'digit_safe_09';
-export type QuantRecoverySplit = 'two_step' | 'one_shot';
+export type QuantRecoverySplit = 'two_step' | 'one_shot' | 'micro_1shot' | 'micro_2shot';
 
 export interface QuantConfig {
   mode: QuantTradeMode;
@@ -155,6 +155,7 @@ interface RecoveryCandidate {
   empRate: number;
   score: number;
   modeLabel: string;
+  isHighYieldDouble?: boolean;
 }
 
 interface PendingRpc {
@@ -343,6 +344,7 @@ export class QuantBotEngine {
   private historyTimers: Array<ReturnType<typeof setTimeout>> = [];
 
   private cooldownUntil = 0;
+  private weakRangeUntil = 0;
   private avoidSymbol: string | null = null;
   private confirmKey = '';
   private confirmCount = 0;
@@ -434,7 +436,12 @@ export class QuantBotEngine {
           saved.recoveryStrategy === 'digit_safe_09'
             ? saved.recoveryStrategy
             : 'auto_sniper',
-        recoverySplit: saved.recoverySplit === 'one_shot' ? 'one_shot' : 'two_step',
+        recoverySplit:
+          saved.recoverySplit === 'one_shot' ||
+          saved.recoverySplit === 'micro_1shot' ||
+          saved.recoverySplit === 'micro_2shot'
+            ? saved.recoverySplit
+            : 'two_step',
         baseStake: Math.max(0.35, Number(saved.baseStake) || defaults.baseStake),
         maxRecoveryStake: Math.max(1, Number(saved.maxRecoveryStake) || defaults.maxRecoveryStake),
         takeProfit: Math.max(0.5, Number(saved.takeProfit) || defaults.takeProfit),
@@ -517,10 +524,11 @@ export class QuantBotEngine {
         : this.config.recoveryStrategy;
 
     const nextSplit: QuantRecoverySplit =
-      patch.recoverySplit === 'one_shot'
-        ? 'one_shot'
-        : patch.recoverySplit === 'two_step'
-        ? 'two_step'
+      patch.recoverySplit === 'one_shot' ||
+      patch.recoverySplit === 'two_step' ||
+      patch.recoverySplit === 'micro_1shot' ||
+      patch.recoverySplit === 'micro_2shot'
+        ? patch.recoverySplit
         : this.config.recoverySplit;
 
     const nextBaseStake =
@@ -833,8 +841,17 @@ export class QuantBotEngine {
     return { metrics, cands, best: cands[0] || null };
   }
 
-  private evaluateRecovery(c: QuantConfig): RecoveryCandidate | null {
+  private evaluateRecovery(c: QuantConfig, riskCap = Infinity): RecoveryCandidate | null {
     const cands: RecoveryCandidate[] = [];
+    const effectiveCap = Number.isFinite(riskCap) ? Math.min(riskCap, c.maxRecoveryStake) : c.maxRecoveryStake;
+    const isMicro = c.recoverySplit === 'micro_1shot' || c.recoverySplit === 'micro_2shot';
+    const needHighYieldDouble =
+      c.recoverySplit === 'micro_1shot' &&
+      this.recoveryStep >= 2 &&
+      Number.isFinite(effectiveCap) &&
+      this.lossPool > effectiveCap * 0.2;
+    const now = Date.now();
+
     for (const def of MARKETS) {
       const b = this.buffers[def.symbol];
       if (!b || b.prices.length < 180) continue;
@@ -842,6 +859,86 @@ export class QuantBotEngine {
       const p = b.prices.slice(-300);
       const d = b.digits;
       const n = p.length;
+
+      if (needHighYieldDouble) {
+        if (now >= this.weakRangeUntil) {
+          const dur = Math.max(2, c.recDurationMin);
+          const hT = Math.min(120, Math.round((dur * 60) / def.tickIntervalSec));
+          const tBar = Number(
+            Math.max(m.avgDelta * Math.sqrt(hT) * 1.48, Math.pow(10, -def.pip) * 12).toFixed(def.pip)
+          );
+          const s60 = p.slice(-60);
+          const center = Math.abs(p[n - 1] - (Math.max(...s60) + Math.min(...s60)) / 2);
+          const exc = empiricalExcursions(p, hT, tBar, tBar);
+          if (
+            m.vr10 <= 0.7 &&
+            m.vr20 <= 0.64 &&
+            m.er60 <= 0.21 &&
+            m.hurst <= 0.45 &&
+            m.zScore <= 1.5 &&
+            center <= tBar * 0.28 &&
+            exc.inRange >= 0.84
+          ) {
+            cands.push({
+              symbol: def.symbol,
+              label: def.label,
+              price: m.price,
+              pip: def.pip,
+              contract: 'EXPIRYRANGE',
+              barrier: '+' + tBar.toFixed(def.pip),
+              barrier2: '-' + tBar.toFixed(def.pip),
+              duration: dur,
+              unit: 'm',
+              expectedYield: 0.34,
+              empRate: exc.inRange,
+              score: Math.round(82 + (exc.inRange - 0.82) * 120),
+              modeLabel: 'Double-Loss 1-Shot Range',
+              isHighYieldDouble: true,
+            });
+          }
+        }
+        if (m.entropy >= 0.91 && m.zScore <= 1.8) {
+          const l4 = d.slice(-4);
+          const l20 = d.slice(-20);
+          const d80 = d.slice(-80);
+          const o2 = d80.filter((x) => x > 2).length / d80.length;
+          const u7 = d80.filter((x) => x < 7).length / d80.length;
+          if (!l4.some((x) => x <= 2) && l20.filter((x) => x <= 2).length <= 5 && o2 >= 0.73) {
+            cands.push({
+              symbol: def.symbol,
+              label: def.label,
+              price: m.price,
+              pip: def.pip,
+              contract: 'DIGITOVER',
+              barrier: '2',
+              duration: 1,
+              unit: 't',
+              expectedYield: 0.4,
+              empRate: o2,
+              score: Math.round(78 + (o2 - 0.7) * 110),
+              modeLabel: 'Double-Loss 1-Shot O2',
+              isHighYieldDouble: true,
+            });
+          } else if (!l4.some((x) => x >= 7) && l20.filter((x) => x >= 7).length <= 5 && u7 >= 0.73) {
+            cands.push({
+              symbol: def.symbol,
+              label: def.label,
+              price: m.price,
+              pip: def.pip,
+              contract: 'DIGITUNDER',
+              barrier: '7',
+              duration: 1,
+              unit: 't',
+              expectedYield: 0.4,
+              empRate: u7,
+              score: Math.round(78 + (u7 - 0.7) * 110),
+              modeLabel: 'Double-Loss 1-Shot U7',
+              isHighYieldDouble: true,
+            });
+          }
+        }
+        continue;
+      }
 
       if (c.recoveryStrategy === 'auto_sniper' || c.recoveryStrategy === 'ends_between') {
         const dur = Math.max(2, c.recDurationMin);
@@ -913,7 +1010,47 @@ export class QuantBotEngine {
       }
 
       if (c.recoveryStrategy === 'digit_safe_09' || (c.recoveryStrategy === 'auto_sniper' && cands.length === 0)) {
-        if (m.entropy >= 0.92 && m.zScore <= 1.8) {
+        if (isMicro && c.recoveryStrategy !== 'digit_safe_09') {
+          // On $15 Ladder modes, avoid 9.8% O0/U9 math traps; use strictly filtered ~23.5% O1/U8 instead
+          if (m.entropy >= 0.92 && m.zScore <= 1.7) {
+            const l4 = d.slice(-4);
+            const l20 = d.slice(-20);
+            const d100 = d.slice(-100);
+            const o1 = d100.filter((x) => x > 1).length / d100.length;
+            const u8 = d100.filter((x) => x < 8).length / d100.length;
+            if (!l4.some((x) => x <= 1) && l20.filter((x) => x <= 1).length <= 3 && o1 >= 0.81) {
+              cands.push({
+                symbol: def.symbol,
+                label: def.label,
+                price: m.price,
+                pip: def.pip,
+                contract: 'DIGITOVER',
+                barrier: '1',
+                duration: 1,
+                unit: 't',
+                expectedYield: 0.235,
+                empRate: o1,
+                score: Math.round(79 + (o1 - 0.8) * 140),
+                modeLabel: 'Ladder Sniper O1',
+              });
+            } else if (!l4.some((x) => x >= 8) && l20.filter((x) => x >= 8).length <= 3 && u8 >= 0.81) {
+              cands.push({
+                symbol: def.symbol,
+                label: def.label,
+                price: m.price,
+                pip: def.pip,
+                contract: 'DIGITUNDER',
+                barrier: '8',
+                duration: 1,
+                unit: 't',
+                expectedYield: 0.235,
+                empRate: u8,
+                score: Math.round(79 + (u8 - 0.8) * 140),
+                modeLabel: 'Ladder Sniper U8',
+              });
+            }
+          }
+        } else if (m.entropy >= 0.92 && m.zScore <= 1.8) {
           const l5 = d.slice(-5);
           const d120 = d.slice(-120);
           const zr = d120.filter((x) => x > 0).length / d120.length;
@@ -952,7 +1089,10 @@ export class QuantBotEngine {
         }
       }
     }
-    cands.sort((a, b) => b.score - a.score);
+    cands.sort(
+      (a, b) =>
+        (a.symbol === this.avoidSymbol ? 1 : 0) - (b.symbol === this.avoidSymbol ? 1 : 0) || b.score - a.score
+    );
     return cands[0] || null;
   }
 
@@ -1321,17 +1461,30 @@ export class QuantBotEngine {
     }
     this.busy = true;
     try {
+      const cap = Math.min(risk, c.maxRecoveryStake);
+      const isMicro = c.recoverySplit === 'micro_1shot' || c.recoverySplit === 'micro_2shot';
+      const isMicroStep1 = isMicro && this.recoveryStep <= 1;
       const target =
-        c.recoverySplit === 'two_step' && this.lossPool > c.baseStake * 1.35
+        (c.recoverySplit === 'two_step' || c.recoverySplit === 'micro_2shot') && this.lossPool > c.baseStake * 1.35
           ? round2(this.lossPool * 0.55)
           : round2(this.lossPool * 1.02);
-      const cap = Math.min(risk, c.maxRecoveryStake);
+      const calcStake = (yieldRate: number): number => {
+        const needed = Math.ceil((target / yieldRate) * 100) / 100;
+        const limit = isMicroStep1 ? Math.min(cap, c.baseStake * 2.5) : cap;
+        return round2(Math.max(0.35, Math.min(needed, limit)));
+      };
+
       let stake = 0;
       let profit = 0;
 
       if (c.mode === 'paper') {
-        stake = round2(Math.max(0.35, Math.min(Math.ceil((target / cand.expectedYield) * 100) / 100, cap)));
-        this.recMonitorText = `${cand.label} · ${cand.modeLabel} · Stake $${stake.toFixed(2)} · Emp ${Math.round(cand.empRate * 100)}%`;
+        stake = calcStake(cand.expectedYield);
+        const stepTag = cand.isHighYieldDouble
+          ? 'Double-Loss 1-Shot'
+          : isMicroStep1
+          ? '$15 Step 1 (2.5x Cap)'
+          : cand.modeLabel;
+        this.recMonitorText = `${cand.label} · ${stepTag} · Stake $${stake.toFixed(2)} · Emp ${Math.round(cand.empRate * 100)}%`;
         if (cand.unit === 't') {
           const ts = await this.waitTicks(cand.symbol, 1);
           const dg = parseInt(ts[0].toFixed(cand.pip).slice(-1), 10);
@@ -1364,10 +1517,20 @@ export class QuantBotEngine {
           amount: round2(Math.max(0.35, Math.min(4, risk))),
         });
         const y = pr.ask > 0 ? (pr.payout - pr.ask) / pr.ask : 0;
-        if (!(y > 0.015)) throw new Error('Yield too low');
-        stake = round2(Math.max(0.35, Math.min(Math.ceil((target / y) * 100) / 100, cap)));
+        if (cand.isHighYieldDouble) {
+          const singleShotFeasible = cap * 0.38 >= this.lossPool * 0.85;
+          if (y < 0.28 || (singleShotFeasible && cap * y < this.lossPool * 0.85)) {
+            if (cand.contract === 'EXPIRYRANGE') this.weakRangeUntil = Date.now() + 25000;
+            throw new Error(`Double-loss live yield ${(y * 100).toFixed(1)}% too low to clear $${this.lossPool.toFixed(2)}`);
+          }
+        } else if (isMicro && cand.expectedYield >= 0.15 && y < 0.145) {
+          throw new Error(`Ladder live yield ${(y * 100).toFixed(1)}% below 14.5% floor`);
+        } else if (!(y > 0.015)) {
+          throw new Error('Yield too low');
+        }
+        stake = calcStake(y);
         if (Math.abs(stake - pr.ask) >= 0.01) pr = await this.fetchProposal({ ...cand, amount: stake });
-        this.recMonitorText = `${cand.label} · ${cand.contract} · Stake $${pr.ask.toFixed(2)}`;
+        this.recMonitorText = `${cand.label} · ${cand.modeLabel} (${(y * 100).toFixed(1)}%) · Stake $${pr.ask.toFixed(2)}`;
         const st = await this.buyAndSettle(
           pr.id,
           Math.min(risk, pr.ask),
@@ -1676,11 +1839,18 @@ export class QuantBotEngine {
         cNow.mode === 'paper' || (this.ws && this.ws.readyState === WebSocket.OPEN);
       if (!transportReady || this.busy || now < this.cooldownUntil) return;
       if (this.lossPool > 0) {
-        const rec = this.evaluateRecovery(cNow);
+        const slR = round2(cNow.stopLoss + this.pnl);
+        const rCap = cNow.mode === 'live' && this.balance > 0 ? Math.min(slR, this.balance) : slR;
+        const rec = this.evaluateRecovery(cNow, rCap);
         if (!rec) {
           this.confirmKey = '';
           this.confirmCount = 0;
-          this.recMonitorText = 'Scanning all 10 indices for >=94% sniper gate...';
+          const capEst = Math.min(rCap, cNow.maxRecoveryStake);
+          const doubleMode =
+            cNow.recoverySplit === 'micro_1shot' && this.recoveryStep >= 2 && this.lossPool > capEst * 0.2;
+          this.recMonitorText = doubleMode
+            ? `Double-Loss 1-Shot: scanning 10 indices for ~34–40% exit (Pool $${this.lossPool.toFixed(2)})...`
+            : 'Scanning all 10 indices for >=94% sniper gate...';
           return;
         }
         const k = `${rec.symbol}:${rec.contract}:${rec.barrier}`;
@@ -1716,6 +1886,7 @@ export class QuantBotEngine {
     this.confirmKey = '';
     this.confirmCount = 0;
     this.cooldownUntil = 0;
+    this.weakRangeUntil = 0;
     this.recMonitorText = '';
     if (this.config.mode === 'paper') {
       this.balance = 1000;

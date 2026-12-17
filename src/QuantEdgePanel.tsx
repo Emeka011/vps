@@ -5,7 +5,7 @@ export type QuantAccountEnv = 'demo' | 'real';
 export type QuantAuthMethod = 'pat' | 'token';
 export type QuantMainStrategy = 'adaptive_quant' | 'digit_safe_18' | 'calm_range' | 'differs_accu';
 export type QuantRecoveryStrategy = 'auto_sniper' | 'ends_between' | 'anti_trend_notouch' | 'digit_safe_09';
-export type QuantRecoverySplit = 'two_step' | 'one_shot';
+export type QuantRecoverySplit = 'two_step' | 'one_shot' | 'micro_1shot' | 'micro_2shot';
 
 export interface QuantMarketMetric {
   symbol: string;
@@ -486,11 +486,13 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
             <select
               id="qRecSplit"
               value={recoverySplit}
-              onChange={(e) => setRecoverySplit(e.target.value === 'one_shot' ? 'one_shot' : 'two_step')}
+              onChange={(e) => setRecoverySplit(e.target.value as QuantRecoverySplit)}
               className={inputClass}
             >
               <option value="two_step">2-Step Split</option>
               <option value="one_shot">1-Shot Full</option>
+              <option value="micro_1shot">$15 Ladder · 1-Shot Clear</option>
+              <option value="micro_2shot">$15 Ladder · 2-Shot Safe</option>
             </select>
           </div>
         </div>
@@ -728,7 +730,14 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
               {lossPool > 0 ? `$${lossPool.toFixed(2)} (S${recoveryStep})` : 'Clear'}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-[#94a3b8] font-mono-tabular mt-1">
-              {recoverySplit === 'two_step' ? '2-Step Split' : '1-Shot Full'} · Cap ${maxRecNumeric}
+              {recoverySplit === 'two_step'
+                ? '2-Step Split'
+                : recoverySplit === 'micro_1shot'
+                ? '$15 1-Shot'
+                : recoverySplit === 'micro_2shot'
+                ? '$15 2-Shot'
+                : '1-Shot Full'}{' '}
+              · Cap ${maxRecNumeric}
             </div>
           </div>
         </div>
