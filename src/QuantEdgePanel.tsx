@@ -111,13 +111,13 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
   const [tokenInput, setTokenInput] = useState('');
   const [mainStrategy, setMainStrategy] = useState<QuantMainStrategy>('adaptive_quant');
   const [recoveryStrategy, setRecoveryStrategy] = useState<QuantRecoveryStrategy>('auto_sniper');
-  const [recoverySplit, setRecoverySplit] = useState<QuantRecoverySplit>('two_step');
-  const [baseStake, setBaseStake] = useState('1');
-  const [maxRecoveryStake, setMaxRecoveryStake] = useState('18');
-  const [takeProfit, setTakeProfit] = useState('10');
-  const [stopLoss, setStopLoss] = useState('25');
-  const [trailingLockPct, setTrailingLockPct] = useState('60');
-  const [tpWaitMin, setTpWaitMin] = useState('15');
+  const [recoverySplit, setRecoverySplit] = useState<QuantRecoverySplit>('micro_1shot');
+  const [baseStake, setBaseStake] = useState('0.5');
+  const [maxRecoveryStake, setMaxRecoveryStake] = useState('13');
+  const [takeProfit, setTakeProfit] = useState('1.5');
+  const [stopLoss, setStopLoss] = useState('15');
+  const [trailingLockPct, setTrailingLockPct] = useState('75');
+  const [tpWaitMin, setTpWaitMin] = useState('2');
   const [tpWaitSec, setTpWaitSec] = useState('0');
   const [recDurationMin, setRecDurationMin] = useState('2');
   const [recHighOffset, setRecHighOffset] = useState('2');
@@ -189,12 +189,12 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
     mainStrategy,
     recoveryStrategy,
     recoverySplit,
-    baseStake: Math.max(0.35, Number(baseStake) || 1),
-    maxRecoveryStake: Math.max(1, Number(maxRecoveryStake) || 18),
-    takeProfit: Math.max(0.5, Number(takeProfit) || 10),
-    stopLoss: Math.max(1, Number(stopLoss) || 25),
-    trailingLockPct: Math.min(90, Math.max(0, Number(trailingLockPct) || 0)),
-    tpWaitMin: Math.max(0, Math.min(1440, Math.round(Number(tpWaitMin) || 0))),
+    baseStake: Math.max(0.35, Number(baseStake) || 0.5),
+    maxRecoveryStake: Math.max(1, Number(maxRecoveryStake) || 13),
+    takeProfit: Math.max(0.5, Number(takeProfit) || 1.5),
+    stopLoss: Math.max(1, Number(stopLoss) || 15),
+    trailingLockPct: Math.min(90, Math.max(0, trailingLockPct.trim() === '' ? 75 : Number(trailingLockPct) || 0)),
+    tpWaitMin: Math.max(0, Math.min(1440, Math.round(tpWaitMin.trim() === '' ? 2 : Number(tpWaitMin) || 0))),
     tpWaitSec: Math.min(59, Math.max(0, Math.round(Number(tpWaitSec) || 0))),
     recDurationMin: Math.max(2, Math.min(60, Math.round(Number(recDurationMin) || 2))),
     recHighOffset: Math.max(0.5, Number(recHighOffset) || 2),
@@ -234,6 +234,8 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
       takeProfit: 1.5,
       stopLoss: 15,
       trailingLockPct: 75,
+      tpWaitMin: 2,
+      tpWaitSec: 0,
     });
   };
 
@@ -277,6 +279,45 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
     }
   };
 
+  const handleCopyDiagnostics = async () => {
+    if (!state) return;
+    const snapshot = {
+      capturedAt: new Date().toISOString(),
+      connStatus: state.connStatus,
+      balance: state.balance,
+      pnl: state.pnl,
+      peakPnl: state.peakPnl,
+      lossPool: state.lossPool,
+      recoveryStep: state.recoveryStep,
+      mainWL: `${state.mainWins}W/${state.mainLosses}L`,
+      recWL: `${state.recWins}W/${state.recLosses}L`,
+      config: {
+        mode: state.config.mode,
+        accountEnv: state.config.accountEnv,
+        mainStrategy: state.config.mainStrategy,
+        recoveryStrategy: state.config.recoveryStrategy,
+        recoverySplit: state.config.recoverySplit,
+        baseStake: state.config.baseStake,
+        maxRecoveryStake: state.config.maxRecoveryStake,
+        takeProfit: state.config.takeProfit,
+        stopLoss: state.config.stopLoss,
+        trailingLockPct: state.config.trailingLockPct,
+        tpWaitMin: state.config.tpWaitMin,
+        tpWaitSec: state.config.tpWaitSec,
+      },
+      recentLedger: state.ledger.slice(0, 25),
+      recentLogs: state.logs.slice(0, 30),
+      metrics: state.metrics,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2));
+      setSaveNotice('Diagnostics copied');
+      setTimeout(() => setSaveNotice(null), 2500);
+    } catch {
+      setActionError('Clipboard unavailable.');
+    }
+  };
+
   const running = state?.running ?? false;
   const tpNextRunAt = state?.tpNextRunAt ?? null;
   const connStatus = state?.connStatus ?? 'Ready';
@@ -301,10 +342,10 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
     return Math.max(0, Math.ceil((tpNextRunAt - nowMs) / 1000));
   }, [tpNextRunAt, nowMs]);
 
-  const tpNumeric = Math.max(0.5, Number(takeProfit) || 10);
-  const slNumeric = Math.max(1, Number(stopLoss) || 25);
+  const tpNumeric = Math.max(0.5, Number(takeProfit) || 1.5);
+  const slNumeric = Math.max(1, Number(stopLoss) || 15);
   const lockPctNumeric = Math.min(90, Math.max(0, Number(trailingLockPct) || 0));
-  const maxRecNumeric = Math.max(1, Number(maxRecoveryStake) || 18);
+  const maxRecNumeric = Math.max(1, Number(maxRecoveryStake) || 13);
 
   const mt = mainWins + mainLosses;
   const rt = recWins + recLosses;
@@ -706,6 +747,15 @@ export default function QuantEdgePanel({ apiFetch, onStatusSummary }: Props) {
           className="w-full rounded-lg py-2 px-3 text-[13px] font-medium text-slate-700 bg-slate-100 border border-slate-300 hover:bg-slate-200 dark:text-[#f1f5f9] dark:bg-[#1e293b] dark:border-[#334155] dark:hover:bg-[#334155] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
         >
           Reset Session Ledger
+        </button>
+
+        <button
+          type="button"
+          disabled={!state}
+          onClick={() => void handleCopyDiagnostics()}
+          className="w-full rounded-lg py-1.5 px-3 text-[11px] font-medium text-slate-600 bg-transparent border border-slate-200 hover:bg-slate-50 dark:text-[#94a3b8] dark:border-[#1e293b] dark:hover:bg-[#1e293b]/60 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          Copy Session Diagnostics
         </button>
       </aside>
 
